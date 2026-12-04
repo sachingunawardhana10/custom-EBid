@@ -62,6 +62,15 @@ public class PaymentService {
 
         payment.setStatus(PaymentStatus.PROCESSING);
 
+        // mock payment: no real bank, we decide the result here
+        boolean fail = request != null && request.simulateFailure();
+        if (fail) {
+            payment.setStatus(PaymentStatus.FAILED);
+        } else {
+            payment.setStatus(PaymentStatus.SUCCESS);
+            payment.setTransactionReference("MOCK-" + UUID.randomUUID());
+        }
+
         Payment saved = paymentRepository.save(payment);
         return PaymentResponse.from(saved);
     }
