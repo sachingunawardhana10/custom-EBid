@@ -54,6 +54,11 @@ public class PaymentService {
         Payment payment = paymentRepository.findById(id)
                 .orElseThrow(() -> new PaymentNotFoundException("Payment not found: " + id));
 
+        // already paid: return it again, do not pay twice
+        if (payment.getStatus() == PaymentStatus.SUCCESS) {
+            return PaymentResponse.from(payment);
+        }
+
         // only a PENDING payment can be processed
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new InvalidPaymentStateException(
