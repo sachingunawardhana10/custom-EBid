@@ -3,6 +3,7 @@ package lk.customsebid.payment.controller;
 import jakarta.validation.Valid;
 import lk.customsebid.payment.dto.CreatePaymentRequest;
 import lk.customsebid.payment.dto.PaymentResponse;
+import lk.customsebid.payment.dto.ProcessPaymentRequest;
 import lk.customsebid.payment.service.PaymentService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -38,5 +39,14 @@ public class PaymentController {
     @GetMapping("/{id}")
     public ResponseEntity<PaymentResponse> getPayment(@PathVariable UUID id) {
         return ResponseEntity.ok(paymentService.getPaymentById(id));
+    }
+
+    // POST /api/payments/{id}/process -> run the mock payment
+    @PostMapping("/{id}/process")
+    public ResponseEntity<PaymentResponse> processPayment(
+            @PathVariable UUID id,
+            @RequestBody(required = false) ProcessPaymentRequest request
+    ) {
+        return ResponseEntity.ok(paymentService.processPayment(id, request));
     }
 }
