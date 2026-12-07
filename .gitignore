@@ -1,0 +1,41 @@
+
+# Java / Maven
+**/target/
+**/build/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+
+# Keep source-level target/build folders if needed
+!**/src/main/**/target/
+!**/src/test/**/target/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+# IDE settings
+.vscode/
+.idea/
+*.iml
+*.iws
+*.ipr
+.classpath
+.project
+.settings/
+.factorypath
+.apt_generated/
+.springBeans
+.sts4-cache/
+
+# Logs
+*.log
+test-output.log
+
+# React / Node.js
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# Operating system files
+.DS_Store
+Thumbs.db
