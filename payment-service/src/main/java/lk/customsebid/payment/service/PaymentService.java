@@ -59,6 +59,11 @@ public class PaymentService {
             return PaymentResponse.from(payment);
         }
 
+        // a cancelled payment can never be paid
+        if (payment.getStatus() == PaymentStatus.CANCELLED) {
+            throw new InvalidPaymentStateException("Payment " + id + " is cancelled and cannot be processed");
+        }
+
         // only a PENDING payment can move to PROCESSING
         changeStatus(payment, PaymentStatus.PROCESSING);
 
