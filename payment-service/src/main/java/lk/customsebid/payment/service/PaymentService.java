@@ -59,24 +59,51 @@ public class PaymentService {
             return PaymentResponse.from(payment);
         }
 
-        // only a PENDING payment can be processed
-        if (payment.getStatus() != PaymentStatus.PENDING) {
-            throw new InvalidPaymentStateException(
-                    "Payment " + id + " cannot be processed in status " + payment.getStatus());
+        // a cancelled payment can never be paid
+        if (payment.getStatus() == PaymentStatus.CANCELLED) {
+            throw new InvalidPaymentStateException("Payment " + id + " is cancelled and cannot be processed");
         }
 
-        payment.setStatus(PaymentStatus.PROCESSING);
+        // only a PENDING payment can move to PROCESSING
+        changeStatus(payment, PaymentStatus.PROCESSING);
 
         // mock payment: no real bank, we decide the result here
         boolean fail = request != null && request.simulateFailure();
         if (fail) {
-            payment.setStatus(PaymentStatus.FAILED);
+            changeStatus(payment, PaymentStatus.FAILED);
         } else {
-            payment.setStatus(PaymentStatus.SUCCESS);
+            changeStatus(payment, PaymentStatus.SUCCESS);
             payment.setTransactionReference("MOCK-" + UUID.randomUUID());
         }
 
         Payment saved = paymentRepository.save(payment);
         return PaymentResponse.from(saved);
+    }
+
+    @Transactional
+    public PaymentResponse cancelPayment(UUID id) {
+        Payment payment = paymentRepository.findById(id)
+                .orElseThrow(() -> new PaymentNotFoundException("Payment not found: " + id));
+
+        // already cancelled: just return it again
+        if (payment.getStatus() == PaymentStatus.CANCELLED) {
+            return PaymentResponse.from(payment);
+        }
+
+        // only a PENDING payment can be cancelled
+        changeStatus(payment, PaymentStatus.CANCELLED);
+
+        Payment saved = paymentRepository.save(payment);
+        return PaymentResponse.from(saved);
+    }
+
+    // move to a new status only if the rules allow it
+    private void changeStatus(Payment payment, PaymentStatus next) {
+        if (!payment.getStatus().canTransitionTo(next)) {
+            throw new InvalidPaymentStateException(
+                    "Payment " + payment.getId() + " cannot move from "
+                            + payment.getStatus() + " to " + next);
+        }
+        payment.setStatus(next);
     }
 }
