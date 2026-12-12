@@ -49,4 +49,10 @@ public class PaymentController {
     ) {
         return ResponseEntity.ok(paymentService.processPayment(id, request));
     }
+
+    // POST /api/payments/{id}/cancel -> cancel a pending payment
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<PaymentResponse> cancelPayment(@PathVariable UUID id) {
+        return ResponseEntity.ok(paymentService.cancelPayment(id));
+    }
 }
