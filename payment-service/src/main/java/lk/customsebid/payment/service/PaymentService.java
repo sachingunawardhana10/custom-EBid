@@ -87,6 +87,11 @@ public class PaymentService {
         if (saved.getStatus() == PaymentStatus.SUCCESS) {
             paymentEventPublisher.publish(KafkaTopics.PAYMENT_COMPLETED, saved);
         }
+
+        // tell other services the payment failed
+        if (saved.getStatus() == PaymentStatus.FAILED) {
+            paymentEventPublisher.publish(KafkaTopics.PAYMENT_FAILED, saved);
+        }
         return PaymentResponse.from(saved);
     }
 
