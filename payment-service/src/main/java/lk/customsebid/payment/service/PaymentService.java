@@ -82,6 +82,11 @@ public class PaymentService {
         }
 
         Payment saved = paymentRepository.save(payment);
+
+        // tell other services the payment worked
+        if (saved.getStatus() == PaymentStatus.SUCCESS) {
+            paymentEventPublisher.publish(KafkaTopics.PAYMENT_COMPLETED, saved);
+        }
         return PaymentResponse.from(saved);
     }
 
