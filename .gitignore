@@ -1,4 +1,3 @@
-
 # Java / Maven
 **/target/
 **/build/
@@ -32,6 +31,8 @@ test-output.log
 # React / Node.js
 node_modules/
 dist/
+
+# Environment variables
 .env
 .env.*
 !.env.example
