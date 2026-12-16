@@ -4,7 +4,7 @@ A microservices-based customs auction and bidding platform.
 
 ## Technology Stack
 
-- Java 21
+- Java 21 LTS
 - Spring Boot
 - Spring Security and JWT
 - PostgreSQL
