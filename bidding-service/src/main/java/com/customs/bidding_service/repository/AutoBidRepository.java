@@ -2,6 +2,8 @@
 package com.customs.bidding_service.repository;
 
 import com.customs.bidding_service.entity.AutoBid;
+import com.customs.bidding_service.entity.AutoBidStatus;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -10,7 +12,15 @@ import java.util.UUID;
 
 public interface AutoBidRepository extends JpaRepository<AutoBid, UUID> {
 
-    List<AutoBid> findByAuctionIdAndActiveTrue(UUID auctionId);
+    List<AutoBid> findByAuctionIdAndStatus(
+            UUID auctionId,
+            AutoBidStatus status
+    );
+
+    List<AutoBid> findByAuctionIdAndStatusOrderByCreatedAtAsc(
+            UUID auctionId,
+            AutoBidStatus status
+    );
 
     Optional<AutoBid> findByAuctionIdAndBidderId(
             UUID auctionId,

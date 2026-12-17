@@ -9,6 +9,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/api/auto-bids")
 public class AutoBidController {
@@ -29,13 +32,36 @@ public class AutoBidController {
 
             return ResponseEntity
                     .status(HttpStatus.CREATED)
-                    .body("Automatic bid configuration saved successfully. ID: "
-                            + savedAutoBid.getId());
+                    .body(Map.of(
+                            "message", "Automatic bid configuration saved successfully.",
+                            "id", savedAutoBid.getId()
+                    ));
 
         } catch (IllegalArgumentException e) {
             return ResponseEntity
                     .badRequest()
-                    .body(e.getMessage());
+                    .body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> cancelAutoBid(
+            @PathVariable UUID id) {
+
+        try {
+            autoBidService.cancelAutoBid(id);
+
+            return ResponseEntity.ok(
+                    Map.of(
+                            "message",
+                            "Automatic bidding configuration cancelled successfully."
+                    )
+            );
+
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity
+                    .status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", e.getMessage()));
         }
     }
 }
