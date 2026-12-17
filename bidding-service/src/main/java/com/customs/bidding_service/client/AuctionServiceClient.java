@@ -2,6 +2,7 @@
 package com.customs.bidding_service.client;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 public interface AuctionServiceClient {
@@ -11,7 +12,9 @@ public interface AuctionServiceClient {
     record AuctionDetails(
             UUID auctionId,
             String status,
-            BigDecimal minimumIncrement
+            BigDecimal minimumIncrement,
+            Instant startTime,
+            Instant endTime
     ) {
     }
 }

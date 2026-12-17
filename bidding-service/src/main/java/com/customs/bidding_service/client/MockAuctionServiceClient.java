@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 @Component
@@ -19,10 +20,14 @@ public class MockAuctionServiceClient implements AuctionServiceClient {
         }
 
         // Temporary testing data only.
+        Instant now = Instant.now();
+
         return new AuctionDetails(
                 auctionId,
                 "ACTIVE",
-                new BigDecimal("1000.00")
+                new BigDecimal("1000.00"),
+                now.minusSeconds(3600),
+                now.plusSeconds(3600)
         );
     }
 }

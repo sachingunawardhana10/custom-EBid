@@ -18,6 +18,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -25,7 +26,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,17 +54,25 @@ class AutoBiddingEngineServiceTest {
         autoBidderId = UUID.randomUUID();
     }
 
+    private AuctionServiceClient.AuctionDetails activeAuction() {
+        Instant now = Instant.now();
+
+        return new AuctionServiceClient.AuctionDetails(
+                auctionId,
+                "ACTIVE",
+                new BigDecimal("1000"),
+                now.minusSeconds(3600),
+                now.plusSeconds(3600)
+        );
+    }
+
     // Test 1: Automatic bid should be placed
     // when the maximum amount allows it.
     @Test
     void shouldPlaceAutomaticBidWhenMaximumAllowsIt() {
 
         when(auctionServiceClient.getAuctionDetails(auctionId))
-                .thenReturn(new AuctionServiceClient.AuctionDetails(
-                        auctionId,
-                        "ACTIVE",
-                        new BigDecimal("1000")
-                ));
+                .thenReturn(activeAuction());
 
         Bid highestBid = new Bid();
         highestBid.setAuctionId(auctionId);
@@ -106,11 +114,7 @@ class AutoBiddingEngineServiceTest {
     void shouldNotExceedMaximumAmount() {
 
         when(auctionServiceClient.getAuctionDetails(auctionId))
-                .thenReturn(new AuctionServiceClient.AuctionDetails(
-                        auctionId,
-                        "ACTIVE",
-                        new BigDecimal("1000")
-                ));
+                .thenReturn(activeAuction());
 
         Bid highestBid = new Bid();
         highestBid.setAuctionId(auctionId);
@@ -141,16 +145,19 @@ class AutoBiddingEngineServiceTest {
         verify(bidRepository, never()).save(any(Bid.class));
     }
 
-    // Test 3: No automatic bid should be placed
-    // when the auction is not active.
+    // Test 3: No automatic bid when auction is not active.
     @Test
     void shouldNotBidWhenAuctionIsNotActive() {
+
+        Instant now = Instant.now();
 
         when(auctionServiceClient.getAuctionDetails(auctionId))
                 .thenReturn(new AuctionServiceClient.AuctionDetails(
                         auctionId,
                         "CLOSED",
-                        new BigDecimal("1000")
+                        new BigDecimal("1000"),
+                        now.minusSeconds(3600),
+                        now.plusSeconds(3600)
                 ));
 
         autoBiddingEngineService.processAutomaticBids(auctionId);
@@ -161,7 +168,59 @@ class AutoBiddingEngineServiceTest {
                 .findByAuctionIdAndStatus(any(), any());
     }
 
-    // Test 4: Null auction ID should throw an exception.
+    // Test 4: No automatic bid before auction start time.
+    @Test
+    void shouldNotBidBeforeAuctionStartTime() {
+
+        Instant now = Instant.now();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(new AuctionServiceClient.AuctionDetails(
+                        auctionId,
+                        "ACTIVE",
+                        new BigDecimal("1000"),
+                        now.plusSeconds(3600),
+                        now.plusSeconds(7200)
+                ));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository, never()).save(any(Bid.class));
+
+        verify(bidRepository, never())
+                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                        any(),
+                        any()
+                );
+    }
+
+    // Test 5: No automatic bid after auction end time.
+    @Test
+    void shouldNotBidAfterAuctionEndTime() {
+
+        Instant now = Instant.now();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(new AuctionServiceClient.AuctionDetails(
+                        auctionId,
+                        "ACTIVE",
+                        new BigDecimal("1000"),
+                        now.minusSeconds(7200),
+                        now.minusSeconds(3600)
+                ));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository, never()).save(any(Bid.class));
+
+        verify(bidRepository, never())
+                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                        any(),
+                        any()
+                );
+    }
+
+    // Test 6: Null auction ID should throw an exception.
     @Test
     void shouldRejectNullAuctionId() {
 

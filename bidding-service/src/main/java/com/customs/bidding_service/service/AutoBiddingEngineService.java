@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -48,6 +49,16 @@ public class AutoBiddingEngineService {
 
         if (auction == null
                 || !"ACTIVE".equalsIgnoreCase(auction.status())) {
+            return;
+        }
+
+        // Validate auction start and end times
+        Instant now = Instant.now();
+
+        if (auction.startTime() == null
+                || auction.endTime() == null
+                || now.isBefore(auction.startTime())
+                || !now.isBefore(auction.endTime())) {
             return;
         }
 
