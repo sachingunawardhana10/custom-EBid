@@ -1,6 +1,7 @@
 
 package com.customs.bidding_service.controller;
 
+import com.customs.bidding_service.client.AuctionServiceClient;
 import com.customs.bidding_service.dto.BidRequest;
 import com.customs.bidding_service.dto.BidResponse;
 import com.customs.bidding_service.entity.Bid;
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,26 +33,30 @@ public class BidController {
     private final EntityManager entityManager;
     private final AutoBiddingEngineService autoBiddingEngineService;
     private final CurrentBidCacheService currentBidCacheService;
+    private final AuctionServiceClient auctionServiceClient;
 
     public BidController(
             BidRepository bidRepository,
             EntityManager entityManager,
             AutoBiddingEngineService autoBiddingEngineService,
-            CurrentBidCacheService currentBidCacheService) {
+            CurrentBidCacheService currentBidCacheService,
+            AuctionServiceClient auctionServiceClient) {
 
         this.bidRepository = bidRepository;
         this.entityManager = entityManager;
         this.autoBiddingEngineService = autoBiddingEngineService;
         this.currentBidCacheService = currentBidCacheService;
+        this.auctionServiceClient = auctionServiceClient;
     }
 
-    // POST: Place a new bid with idempotency protection
+    // POST: Place a new bid with validation and idempotency protection
     @PostMapping
     @Transactional
     public ResponseEntity<?> placeBid(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody BidRequest request) {
 
+        // 1. Validate the incoming request
         if (request == null
                 || request.auctionId() == null
                 || request.bidderId() == null
@@ -64,17 +70,19 @@ public class BidController {
                     .body("Valid auction ID, bidder ID, positive amount and Idempotency-Key are required.");
         }
 
-        // Lock this auction until the transaction finishes
+        UUID auctionId = request.auctionId();
+
+        // 2. Lock this auction until the transaction finishes
         entityManager.createNativeQuery(
                 "SELECT pg_advisory_xact_lock(hashtext(?1))"
         )
-        .setParameter(1, request.auctionId().toString())
+        .setParameter(1, auctionId.toString())
         .getResultList();
 
-        // Check whether this request was already processed
+        // 3. Check whether this request was already processed
         Optional<Bid> existingBid =
                 bidRepository.findByAuctionIdAndIdempotencyKey(
-                        request.auctionId(),
+                        auctionId,
                         idempotencyKey
                 );
 
@@ -90,46 +98,107 @@ public class BidController {
             }
 
             // Refresh Redis even when this is a duplicate request
-            scheduleCacheRefresh(request.auctionId());
+            scheduleCacheRefresh(auctionId);
 
             return ResponseEntity.ok(
                     BidResponse.fromEntity(previousBid)
             );
         }
 
-        // Find the highest valid bid for this auction
+        // 4. Retrieve auction details from Auction Service
+        AuctionServiceClient.AuctionDetails auction;
+
+        try {
+            auction = auctionServiceClient.getAuctionDetails(auctionId);
+        } catch (Exception exception) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body("Unable to retrieve auction details. Please try again later.");
+        }
+
+        // 5. Check whether auction exists
+        if (auction == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body("Auction not found.");
+        }
+
+        // 6. Check auction status
+        if (!"ACTIVE".equalsIgnoreCase(auction.status())) {
+            return ResponseEntity.badRequest()
+                    .body("Bidding is not allowed because the auction is not ACTIVE.");
+        }
+
+        // 7. Check auction start and end times
+        Instant currentTime = Instant.now();
+
+        if (auction.startTime() == null || auction.endTime() == null) {
+            return ResponseEntity.badRequest()
+                    .body("Auction start time or end time is missing.");
+        }
+
+        if (currentTime.isBefore(auction.startTime())) {
+            return ResponseEntity.badRequest()
+                    .body("Bidding has not started yet.");
+        }
+
+        if (!currentTime.isBefore(auction.endTime())) {
+            return ResponseEntity.badRequest()
+                    .body("The auction bidding period has ended.");
+        }
+
+        // 8. Validate auction pricing configuration
+        if (auction.startingPrice() == null
+                || auction.startingPrice().compareTo(BigDecimal.ZERO) < 0
+                || auction.minimumIncrement() == null
+                || auction.minimumIncrement().compareTo(BigDecimal.ZERO) <= 0) {
+
+            return ResponseEntity.badRequest()
+                    .body("Invalid auction pricing configuration.");
+        }
+
+        // 9. Find the highest valid bid for this auction
         Optional<Bid> highestBid =
                 bidRepository.findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        request.auctionId(),
+                        auctionId,
                         BidStatus.VALID
                 );
 
-        if (highestBid.isPresent()
-                && request.amount().compareTo(
-                        highestBid.get().getAmount()) <= 0) {
+        // 10. Calculate the minimum allowed bid amount
+        BigDecimal minimumAllowedAmount;
+
+        if (highestBid.isPresent()) {
+
+            minimumAllowedAmount = highestBid.get()
+                    .getAmount()
+                    .add(auction.minimumIncrement());
+
+        } else {
+
+            minimumAllowedAmount = auction.startingPrice();
+        }
+
+        // 11. Reject bids below the minimum allowed amount
+        if (request.amount().compareTo(minimumAllowedAmount) < 0) {
 
             return ResponseEntity.badRequest().body(
-                    "Bid must be higher than the current highest bid: "
-                            + highestBid.get().getAmount()
+                    "Bid amount must be at least "
+                            + minimumAllowedAmount
             );
         }
 
-        // Create and save the normal bid
+        // 12. Create and save the normal bid
         Bid bid = new Bid();
-        bid.setAuctionId(request.auctionId());
+        bid.setAuctionId(auctionId);
         bid.setBidderId(request.bidderId());
         bid.setAmount(request.amount());
         bid.setIdempotencyKey(idempotencyKey);
 
         Bid savedBid = bidRepository.save(bid);
 
-        // Trigger the automatic bidding engine
-        autoBiddingEngineService.processAutomaticBids(
-                request.auctionId()
-        );
+        // 13. Trigger the automatic bidding engine
+        autoBiddingEngineService.processAutomaticBids(auctionId);
 
-        // Refresh Redis only after the PostgreSQL transaction commits
-        scheduleCacheRefresh(request.auctionId());
+        // 14. Refresh Redis only after PostgreSQL transaction commits
+        scheduleCacheRefresh(auctionId);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(BidResponse.fromEntity(savedBid));
