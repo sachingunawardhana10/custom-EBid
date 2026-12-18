@@ -1,11 +1,13 @@
 
 package com.customs.bidding_service;
 
+import com.customs.bidding_service.client.AuctionServiceClient;
 import com.customs.bidding_service.entity.Bid;
 import com.customs.bidding_service.entity.BidStatus;
 import com.customs.bidding_service.repository.BidRepository;
 import com.customs.bidding_service.service.RedisService;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,15 +15,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -41,6 +48,28 @@ class BidControllerIntegrationTest {
     @Autowired
     private RedisService redisService;
 
+    @MockitoBean
+    private AuctionServiceClient auctionServiceClient;
+
+    @BeforeEach
+    void setUpAuctionServiceMock() {
+
+        Instant now = Instant.now();
+
+        AuctionServiceClient.AuctionDetails activeAuction =
+                new AuctionServiceClient.AuctionDetails(
+                        UUID.randomUUID(),
+                        "ACTIVE",
+                        new BigDecimal("1000.00"),
+                        new BigDecimal("1000.00"),
+                        now.minusSeconds(3600),
+                        now.plusSeconds(3600)
+                );
+
+        when(auctionServiceClient.getAuctionDetails(any(UUID.class)))
+                .thenReturn(activeAuction);
+    }
+
     @Test
     void shouldSaveBidAndRefreshRedisAfterTransactionCommit()
             throws Exception {
@@ -52,7 +81,6 @@ class BidControllerIntegrationTest {
         String cacheKey = "auction:highest-bid:" + auctionId;
 
         try {
-            // Place a normal bid through the actual REST API
             mockMvc.perform(post("/api/bids")
                     .header("Idempotency-Key", idempotencyKey)
                     .contentType(MediaType.APPLICATION_JSON)
@@ -66,7 +94,6 @@ class BidControllerIntegrationTest {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.amount").value(2000.00));
 
-            // Verify that PostgreSQL contains the bid
             List<Bid> savedBids =
                     bidRepository.findByAuctionId(auctionId);
 
@@ -84,20 +111,17 @@ class BidControllerIntegrationTest {
 
             assertEquals(BidStatus.VALID, savedBid.getStatus());
 
-            // Verify that Redis was refreshed after commit
             String cachedAmount = redisService.get(cacheKey);
 
             assertNotNull(cachedAmount);
             assertEquals("2000.00", cachedAmount);
 
         } finally {
-            // Delete only this test's database records
             List<Bid> testBids =
                     bidRepository.findByAuctionId(auctionId);
 
             bidRepository.deleteAll(testBids);
 
-            // Delete only this test's Redis key
             redisService.delete(cacheKey);
         }
     }
@@ -121,47 +145,93 @@ class BidControllerIntegrationTest {
                 """.formatted(auctionId, bidderId);
 
         try {
-            // First request: create the bid
             mockMvc.perform(post("/api/bids")
                     .header("Idempotency-Key", idempotencyKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(requestBody))
                     .andExpect(status().isCreated());
 
-            // Confirm first bid is stored
             assertEquals(
                     1,
                     bidRepository.findByAuctionId(auctionId).size()
             );
 
-            // Simulate a missing Redis cache
             redisService.delete(cacheKey);
 
             assertNull(redisService.get(cacheKey));
 
-            // Second request: retry with the same idempotency key
             mockMvc.perform(post("/api/bids")
                     .header("Idempotency-Key", idempotencyKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(requestBody))
                     .andExpect(status().isOk());
 
-            // No duplicate bid should be created
             assertEquals(
                     1,
                     bidRepository.findByAuctionId(auctionId).size()
             );
 
-            // Redis should be recovered by the duplicate request
             assertEquals("2000.00", redisService.get(cacheKey));
 
         } finally {
-            // Clean up only this test's records
             bidRepository.deleteAll(
                     bidRepository.findByAuctionId(auctionId)
             );
 
             redisService.delete(cacheKey);
+        }
+    }
+
+    @Test
+    void shouldRejectBidWhenAuctionIsNotActive()
+            throws Exception {
+
+        UUID auctionId = UUID.randomUUID();
+        UUID bidderId = UUID.randomUUID();
+        String idempotencyKey = UUID.randomUUID().toString();
+
+        Instant now = Instant.now();
+
+        AuctionServiceClient.AuctionDetails cancelledAuction =
+                new AuctionServiceClient.AuctionDetails(
+                        auctionId,
+                        "CANCELLED",
+                        new BigDecimal("1000.00"),
+                        new BigDecimal("1000.00"),
+                        now.minusSeconds(3600),
+                        now.plusSeconds(3600)
+                );
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(cancelledAuction);
+
+        try {
+            mockMvc.perform(post("/api/bids")
+                    .header("Idempotency-Key", idempotencyKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {
+                                "auctionId": "%s",
+                                "bidderId": "%s",
+                                "amount": 2000.00
+                            }
+                            """.formatted(auctionId, bidderId)))
+                    .andExpect(status().isBadRequest());
+
+            assertEquals(
+                    0,
+                    bidRepository.findByAuctionId(auctionId).size(),
+                    "A bid must not be saved for a cancelled auction."
+            );
+
+        } finally {
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(auctionId)
+            );
+
+            redisService.delete(
+                    "auction:highest-bid:" + auctionId
+            );
         }
     }
 }
