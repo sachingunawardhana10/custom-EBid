@@ -20,12 +20,19 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -123,6 +130,58 @@ class BidControllerIntegrationTest {
             bidRepository.deleteAll(testBids);
 
             redisService.delete(cacheKey);
+        }
+    }
+
+    // Test PostgreSQL bid saving when Redis is unavailable
+    @Test
+    void shouldSaveBidToPostgreSQLWhenRedisIsUnavailable()
+            throws Exception {
+
+        UUID auctionId = UUID.randomUUID();
+        UUID bidderId = UUID.randomUUID();
+        String idempotencyKey = UUID.randomUUID().toString();
+
+        try {
+
+            mockMvc.perform(post("/api/bids")
+                    .header("Idempotency-Key", idempotencyKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {
+                                "auctionId": "%s",
+                                "bidderId": "%s",
+                                "amount": 2000.00
+                            }
+                            """.formatted(auctionId, bidderId)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.amount").value(2000.00));
+
+            List<Bid> savedBids =
+                    bidRepository.findByAuctionId(auctionId);
+
+            assertEquals(
+                    1,
+                    savedBids.size(),
+                    "Bid should be saved even when Redis is unavailable."
+            );
+
+            Bid savedBid = savedBids.get(0);
+
+            assertEquals(bidderId, savedBid.getBidderId());
+            assertEquals(BidStatus.VALID, savedBid.getStatus());
+
+            assertEquals(
+                    0,
+                    new BigDecimal("2000.00")
+                            .compareTo(savedBid.getAmount())
+            );
+
+        } finally {
+
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(auctionId)
+            );
         }
     }
 
@@ -232,6 +291,132 @@ class BidControllerIntegrationTest {
             redisService.delete(
                     "auction:highest-bid:" + auctionId
             );
+        }
+    }
+
+    @Test
+    void shouldHandleOneHundredConcurrentBidsForSameAuction()
+            throws Exception {
+
+        UUID auctionId = UUID.randomUUID();
+
+        int concurrentRequests = 100;
+
+        ExecutorService executor =
+                Executors.newFixedThreadPool(concurrentRequests);
+
+        CountDownLatch readyLatch =
+                new CountDownLatch(concurrentRequests);
+
+        CountDownLatch startLatch =
+                new CountDownLatch(1);
+
+        List<Future<Integer>> responses = new ArrayList<>();
+
+        String cacheKey = "auction:highest-bid:" + auctionId;
+
+        try {
+
+            for (int i = 0; i < concurrentRequests; i++) {
+
+                UUID bidderId = UUID.randomUUID();
+
+                String idempotencyKey =
+                        UUID.randomUUID().toString();
+
+                String requestBody = """
+                        {
+                            "auctionId": "%s",
+                            "bidderId": "%s",
+                            "amount": 2000.00
+                        }
+                        """.formatted(auctionId, bidderId);
+
+                Future<Integer> response = executor.submit(() -> {
+
+                    readyLatch.countDown();
+
+                    startLatch.await();
+
+                    return mockMvc.perform(post("/api/bids")
+                            .header("Idempotency-Key", idempotencyKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(requestBody))
+                            .andReturn()
+                            .getResponse()
+                            .getStatus();
+                });
+
+                responses.add(response);
+            }
+
+            assertTrue(
+                    readyLatch.await(10, TimeUnit.SECONDS),
+                    "All concurrent requests should be ready."
+            );
+
+            startLatch.countDown();
+
+            int createdCount = 0;
+            int rejectedCount = 0;
+
+            for (Future<Integer> response : responses) {
+
+                int responseStatus =
+                        response.get(30, TimeUnit.SECONDS);
+
+                if (responseStatus == 201) {
+                    createdCount++;
+                } else if (responseStatus == 400) {
+                    rejectedCount++;
+                }
+            }
+
+            assertEquals(
+                    1,
+                    createdCount,
+                    "Exactly one concurrent bid should be accepted."
+            );
+
+            assertEquals(
+                    99,
+                    rejectedCount,
+                    "The remaining 99 bids should be rejected."
+            );
+
+            List<Bid> savedBids =
+                    bidRepository.findByAuctionId(auctionId);
+
+            assertEquals(
+                    1,
+                    savedBids.size(),
+                    "Only one valid bid should be saved."
+            );
+
+            assertEquals(
+                    BidStatus.VALID,
+                    savedBids.get(0).getStatus()
+            );
+
+            assertEquals(
+                    0,
+                    new BigDecimal("2000.00")
+                            .compareTo(savedBids.get(0).getAmount())
+            );
+
+        } finally {
+
+            startLatch.countDown();
+
+            executor.shutdownNow();
+
+            executor.awaitTermination(10, TimeUnit.SECONDS);
+
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(auctionId)
+            );
+
+            redisService.delete(cacheKey);
         }
     }
 }
