@@ -361,3 +361,81 @@
     flex-direction: column;
   }
 }
+
+/* ===== DATA TABLE ===== */
+
+.table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 20px;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 700px;
+  text-align: left;
+}
+
+.data-table th {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.data-table td {
+  color: var(--text-secondary);
+  font-size: 13px;
+  padding: 16px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.data-table tbody tr:hover {
+  background: var(--bg-card-hover);
+}
+
+.data-table td:nth-child(2) {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* User status badges */
+
+.status-badge {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.status-active {
+  color: var(--success);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.status-inactive {
+  color: var(--danger);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+/* Table action button */
+
+.table-action {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--accent-light);
+  padding: 7px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.table-action:hover {
+  background: var(--bg-card-hover);
+}

@@ -1,4 +1,14 @@
+import { NavLink } from 'react-router-dom'
+
 function Sidebar() {
+  const menuItems = [
+    { label: 'Dashboard', path: '/admin/dashboard', icon: '⌂' },
+    { label: 'User Management', path: '/admin/users', icon: '♙' },
+    { label: 'Item Management', path: '/officer/items', icon: '▤' },
+    { label: 'Auction Management', path: '/officer/auctions', icon: '◇' },
+    { label: 'Reports', path: '/admin/reports', icon: '▥' },
+  ]
+
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
@@ -13,30 +23,18 @@ function Sidebar() {
         <p className="sidebar-label">MAIN MENU</p>
 
         <nav className="sidebar-nav">
-          <a href="#" className="nav-link active">
-            <span>▦</span>
-            Dashboard
-          </a>
-
-          <a href="#" className="nav-link">
-            <span>♙</span>
-            User Management
-          </a>
-
-          <a href="#" className="nav-link">
-            <span>▤</span>
-            Item Management
-          </a>
-
-          <a href="#" className="nav-link">
-            <span>◇</span>
-            Auction Management
-          </a>
-
-          <a href="#" className="nav-link">
-            <span>◷</span>
-            Reports
-          </a>
+          {menuItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) =>
+                `nav-link ${isActive ? 'active' : ''}`
+              }
+            >
+              <span>{item.icon}</span>
+              {item.label}
+            </NavLink>
+          ))}
         </nav>
       </div>
 

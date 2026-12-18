@@ -1,54 +1,67 @@
+import { Routes, Route, Navigate } from 'react-router-dom'
 import DashboardLayout from './components/layout/DashboardLayout'
+
+import AdminDashboard from './pages/admin/AdminDashboard'
+import UserManagement from './pages/admin/UserManagement'
+import Reports from './pages/admin/Reports'
+import ItemManagement from './pages/officer/ItemManagement'
+import AuctionManagement from './pages/officer/AuctionManagement'
+
 import './App.css'
 
 function App() {
   return (
-    <DashboardLayout>
-      <div className="page-heading">
-        <div>
-          <h2>Overview</h2>
-          <p>Here's an overview of your eBid platform.</p>
-        </div>
+    <Routes>
+      <Route
+        path="/"
+        element={<Navigate to="/admin/dashboard" replace />}
+      />
 
-        <button className="primary-btn" type="button">
-          + Create Auction
-        </button>
-      </div>
+      <Route
+        path="/admin/dashboard"
+        element={
+          <DashboardLayout>
+            <AdminDashboard />
+          </DashboardLayout>
+        }
+      />
 
-      <div className="stats-grid">
-        <div className="stat-card">
-          <span className="stat-label">Total Users</span>
-          <h3>1,248</h3>
-          <p className="stat-positive">Registered platform users</p>
-        </div>
+      <Route
+        path="/admin/users"
+        element={
+          <DashboardLayout>
+            <UserManagement />
+          </DashboardLayout>
+        }
+      />
 
-        <div className="stat-card">
-          <span className="stat-label">Active Auctions</span>
-          <h3>24</h3>
-          <p className="stat-positive">Currently running</p>
-        </div>
+      <Route
+        path="/admin/reports"
+        element={
+          <DashboardLayout>
+            <Reports />
+          </DashboardLayout>
+        }
+      />
 
-        <div className="stat-card">
-          <span className="stat-label">Items Listed</span>
-          <h3>186</h3>
-          <p className="stat-positive">Total listed items</p>
-        </div>
+      <Route
+        path="/officer/items"
+        element={
+          <DashboardLayout>
+            <ItemManagement />
+          </DashboardLayout>
+        }
+      />
 
-        <div className="stat-card">
-          <span className="stat-label">Completed Auctions</span>
-          <h3>89</h3>
-          <p className="stat-positive">Successfully completed</p>
-        </div>
-      </div>
-
-      <div className="content-card">
-        <h3>Welcome to Customs eBid</h3>
-        <p>
-          Manage users, auction items and auction activities
-          through one central platform.
-        </p>
-      </div>
-    </DashboardLayout>
+      <Route
+        path="/officer/auctions"
+        element={
+          <DashboardLayout>
+            <AuctionManagement />
+          </DashboardLayout>
+        }
+      />
+    </Routes>
   )
 }
 
