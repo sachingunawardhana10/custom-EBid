@@ -26,6 +26,7 @@ public class MockAuctionServiceClient implements AuctionServiceClient {
                 auctionId,
                 "ACTIVE",
                 new BigDecimal("1000.00"),
+                new BigDecimal("1000.00"),
                 now.minusSeconds(3600),
                 now.plusSeconds(3600)
         );

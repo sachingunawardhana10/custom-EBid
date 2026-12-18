@@ -47,6 +47,7 @@ public class RealAuctionServiceClient implements AuctionServiceClient {
         return new AuctionDetails(
                 response.id(),
                 response.status(),
+                response.startingPrice(),
                 response.minimumIncrement(),
                 response.startTime(),
                 response.endTime()
@@ -56,6 +57,7 @@ public class RealAuctionServiceClient implements AuctionServiceClient {
     private record AuctionApiResponse(
             UUID id,
             String status,
+            BigDecimal startingPrice,
             BigDecimal minimumIncrement,
             Instant startTime,
             Instant endTime

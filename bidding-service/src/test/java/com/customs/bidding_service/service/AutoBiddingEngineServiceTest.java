@@ -61,6 +61,7 @@ class AutoBiddingEngineServiceTest {
                 auctionId,
                 "ACTIVE",
                 new BigDecimal("1000"),
+                new BigDecimal("1000"),
                 now.minusSeconds(3600),
                 now.plusSeconds(3600)
         );
@@ -156,6 +157,7 @@ class AutoBiddingEngineServiceTest {
                         auctionId,
                         "CLOSED",
                         new BigDecimal("1000"),
+                        new BigDecimal("1000"),
                         now.minusSeconds(3600),
                         now.plusSeconds(3600)
                 ));
@@ -178,6 +180,7 @@ class AutoBiddingEngineServiceTest {
                 .thenReturn(new AuctionServiceClient.AuctionDetails(
                         auctionId,
                         "ACTIVE",
+                        new BigDecimal("1000"),
                         new BigDecimal("1000"),
                         now.plusSeconds(3600),
                         now.plusSeconds(7200)
@@ -204,6 +207,7 @@ class AutoBiddingEngineServiceTest {
                 .thenReturn(new AuctionServiceClient.AuctionDetails(
                         auctionId,
                         "ACTIVE",
+                        new BigDecimal("1000"),
                         new BigDecimal("1000"),
                         now.minusSeconds(7200),
                         now.minusSeconds(3600)
