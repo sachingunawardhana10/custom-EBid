@@ -62,7 +62,15 @@ public class AutoBiddingEngineService {
             return;
         }
 
+        BigDecimal startingPrice = auction.startingPrice();
         BigDecimal increment = auction.minimumIncrement();
+
+        if (startingPrice == null
+                || startingPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalStateException(
+                    "Auction starting price must be valid."
+            );
+        }
 
         if (increment == null
                 || increment.compareTo(BigDecimal.ZERO) <= 0) {
@@ -78,10 +86,6 @@ public class AutoBiddingEngineService {
                         BidStatus.VALID
                 )
                 .orElse(null);
-
-        if (highestBid == null) {
-            return;
-        }
 
         // Get active automatic bidding configurations
         List<AutoBid> activeAutoBids =
@@ -99,35 +103,50 @@ public class AutoBiddingEngineService {
         activeAutoBids.sort(
                 Comparator.comparing(AutoBid::getMaximumAmount)
                         .reversed()
-                        .thenComparing(AutoBid::getCreatedAt)
+                        .thenComparing(
+                                AutoBid::getCreatedAt,
+                                Comparator.nullsLast(
+                                        Comparator.naturalOrder()
+                                )
+                        )
         );
 
         AutoBid leadingAutoBid = activeAutoBids.get(0);
 
         // Do not allow a bidder to bid against their own highest bid.
-        if (highestBid.getBidderId().equals(
-                leadingAutoBid.getBidderId())) {
+        if (highestBid != null
+                && highestBid.getBidderId().equals(
+                        leadingAutoBid.getBidderId())) {
             return;
         }
 
-        // Find the highest maximum belonging to another bidder.
-        BigDecimal secondHighestMaximum = BigDecimal.ZERO;
+        BigDecimal nextBidAmount;
 
-        for (AutoBid autoBid : activeAutoBids) {
-            if (!autoBid.getBidderId().equals(
-                    leadingAutoBid.getBidderId())) {
+        if (highestBid == null) {
 
-                secondHighestMaximum = autoBid.getMaximumAmount();
-                break;
+            // First automatic bid starts at the auction starting price.
+            nextBidAmount = startingPrice;
+
+        } else {
+
+            // Find the highest maximum belonging to another bidder.
+            BigDecimal secondHighestMaximum = BigDecimal.ZERO;
+
+            for (AutoBid autoBid : activeAutoBids) {
+                if (!autoBid.getBidderId().equals(
+                        leadingAutoBid.getBidderId())) {
+
+                    secondHighestMaximum = autoBid.getMaximumAmount();
+                    break;
+                }
             }
+
+            // Calculate the next automatic bid.
+            BigDecimal competingAmount =
+                    highestBid.getAmount().max(secondHighestMaximum);
+
+            nextBidAmount = competingAmount.add(increment);
         }
-
-        // Calculate the next automatic bid.
-        BigDecimal competingAmount =
-                highestBid.getAmount().max(secondHighestMaximum);
-
-        BigDecimal nextBidAmount =
-                competingAmount.add(increment);
 
         // Do not exceed the leading bidder's private maximum.
         if (nextBidAmount.compareTo(
