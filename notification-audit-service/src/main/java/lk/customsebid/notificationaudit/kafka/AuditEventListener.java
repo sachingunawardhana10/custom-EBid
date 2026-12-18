@@ -39,4 +39,48 @@ public class AuditEventListener {
                 AuditStatus.SUCCESS,
                 "winning_bid_id=" + event.winningBidId() + ", winning_amount=" + event.winningAmount());
     }
+
+    // record that a payment was started
+    @KafkaListener(
+            topics = KafkaTopics.PAYMENT_INITIATED,
+            groupId = AUDIT_GROUP,
+            properties = "spring.json.value.default.type=lk.customsebid.notificationaudit.kafka.PaymentEvent"
+    )
+    public void onPaymentInitiated(PaymentEvent event) {
+        log.info("Audit: PaymentInitiated for payment {}", event.paymentId());
+        recordPayment(event, AuditAction.PAYMENT_INITIATED, AuditStatus.SUCCESS);
+    }
+
+    // record that a payment went through
+    @KafkaListener(
+            topics = KafkaTopics.PAYMENT_COMPLETED,
+            groupId = AUDIT_GROUP,
+            properties = "spring.json.value.default.type=lk.customsebid.notificationaudit.kafka.PaymentEvent"
+    )
+    public void onPaymentCompleted(PaymentEvent event) {
+        log.info("Audit: PaymentCompleted for payment {}", event.paymentId());
+        recordPayment(event, AuditAction.PAYMENT_COMPLETED, AuditStatus.SUCCESS);
+    }
+
+    // record that a payment did not go through
+    @KafkaListener(
+            topics = KafkaTopics.PAYMENT_FAILED,
+            groupId = AUDIT_GROUP,
+            properties = "spring.json.value.default.type=lk.customsebid.notificationaudit.kafka.PaymentEvent"
+    )
+    public void onPaymentFailed(PaymentEvent event) {
+        log.info("Audit: PaymentFailed for payment {}", event.paymentId());
+        recordPayment(event, AuditAction.PAYMENT_FAILED, AuditStatus.FAILED);
+    }
+
+    // same record shape for all three payment events
+    private void recordPayment(PaymentEvent event, AuditAction action, AuditStatus status) {
+        auditService.record(
+                event.winnerId(),
+                action,
+                "PAYMENT",
+                event.paymentId(),
+                status,
+                "auction_id=" + event.auctionId() + ", amount=" + event.amount());
+    }
 }
