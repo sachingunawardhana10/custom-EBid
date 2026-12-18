@@ -26,6 +26,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -146,7 +147,42 @@ class AutoBiddingEngineServiceTest {
         verify(bidRepository, never()).save(any(Bid.class));
     }
 
-    // Test 3: No automatic bid when auction is not active.
+    // Test 3: First automatic bid should use starting price.
+    @Test
+    void shouldPlaceFirstAutomaticBidUsingStartingPrice() {
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                        auctionId,
+                        BidStatus.VALID
+                ))
+                .thenReturn(Optional.empty());
+
+        AutoBid autoBid = new AutoBid();
+        autoBid.setAuctionId(auctionId);
+        autoBid.setBidderId(autoBidderId);
+        autoBid.setMaximumAmount(new BigDecimal("5000"));
+        autoBid.setStatus(AutoBidStatus.ACTIVE);
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId,
+                AutoBidStatus.ACTIVE
+        )).thenReturn(new ArrayList<>(List.of(autoBid)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository).save(argThat(bid ->
+                bid.getAmount().compareTo(new BigDecimal("1000")) == 0
+                        && bid.getBidType() == BidType.AUTOMATIC
+                        && bid.getStatus() == BidStatus.VALID
+                        && bid.getBidderId().equals(autoBidderId)
+        ));
+    }
+
+    // Test 4: No automatic bid when auction is not active.
     @Test
     void shouldNotBidWhenAuctionIsNotActive() {
 
@@ -170,7 +206,7 @@ class AutoBiddingEngineServiceTest {
                 .findByAuctionIdAndStatus(any(), any());
     }
 
-    // Test 4: No automatic bid before auction start time.
+    // Test 5: No automatic bid before auction start time.
     @Test
     void shouldNotBidBeforeAuctionStartTime() {
 
@@ -197,7 +233,7 @@ class AutoBiddingEngineServiceTest {
                 );
     }
 
-    // Test 5: No automatic bid after auction end time.
+    // Test 6: No automatic bid after auction end time.
     @Test
     void shouldNotBidAfterAuctionEndTime() {
 
@@ -224,7 +260,7 @@ class AutoBiddingEngineServiceTest {
                 );
     }
 
-    // Test 6: Null auction ID should throw an exception.
+    // Test 7: Null auction ID should throw an exception.
     @Test
     void shouldRejectNullAuctionId() {
 
