@@ -6,18 +6,52 @@ import com.customs.bidding_service.entity.AutoBid;
 import com.customs.bidding_service.entity.AutoBidStatus;
 import com.customs.bidding_service.repository.AutoBidRepository;
 
+import jakarta.persistence.EntityManager;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 @Service
 public class AutoBidService {
 
-    private final AutoBidRepository autoBidRepository;
+    private static final Logger logger =
+            LoggerFactory.getLogger(AutoBidService.class);
 
-    public AutoBidService(AutoBidRepository autoBidRepository) {
+    private final AutoBidRepository autoBidRepository;
+    private final AutoBiddingEngineService autoBiddingEngineService;
+    private final CurrentBidCacheService currentBidCacheService;
+    private final EntityManager entityManager;
+    private final TransactionTemplate newTransactionTemplate;
+
+    public AutoBidService(
+            AutoBidRepository autoBidRepository,
+            AutoBiddingEngineService autoBiddingEngineService,
+            CurrentBidCacheService currentBidCacheService,
+            PlatformTransactionManager transactionManager,
+            EntityManager entityManager) {
+
         this.autoBidRepository = autoBidRepository;
+        this.autoBiddingEngineService = autoBiddingEngineService;
+        this.currentBidCacheService = currentBidCacheService;
+        this.entityManager = entityManager;
+
+        this.newTransactionTemplate =
+                new TransactionTemplate(transactionManager);
+
+        this.newTransactionTemplate.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        );
     }
 
     @Transactional
@@ -44,15 +78,63 @@ public class AutoBidService {
         autoBid.setAuctionId(request.auctionId());
         autoBid.setBidderId(request.bidderId());
         autoBid.setMaximumAmount(request.maximumAmount());
-
-        // Activate the automatic bidding configuration.
         autoBid.setStatus(AutoBidStatus.ACTIVE);
 
-        return autoBidRepository.save(autoBid);
+        AutoBid savedAutoBid = autoBidRepository.save(autoBid);
+
+        scheduleAutomaticBidding(request.auctionId());
+
+        return savedAutoBid;
+    }
+
+    private void scheduleAutomaticBidding(UUID auctionId) {
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+
+                        @Override
+                        public void afterCommit() {
+                            processAutomaticBiddingAfterCommit(auctionId);
+                        }
+                    }
+            );
+
+        } else {
+            // Fallback for direct unit-test invocation without a Spring transaction.
+            autoBiddingEngineService.processAutomaticBids(auctionId);
+
+            currentBidCacheService.refreshCache(auctionId);
+        }
+    }
+
+    private void processAutomaticBiddingAfterCommit(UUID auctionId) {
+
+        try {
+
+            newTransactionTemplate.execute(status -> {
+
+                autoBiddingEngineService.processAutomaticBids(auctionId);
+
+                return null;
+            });
+
+            // Refresh only after the automatic bidding transaction commits.
+            currentBidCacheService.refreshCache(auctionId);
+
+        } catch (RuntimeException exception) {
+
+            logger.error(
+                    "Automatic bidding failed after AutoBid configuration was committed. Auction ID: {}",
+                    auctionId,
+                    exception
+            );
+        }
     }
 
     @Transactional
-    public void cancelAutoBid(java.util.UUID autoBidId) {
+    public void cancelAutoBid(UUID autoBidId) {
 
         if (autoBidId == null) {
             throw new IllegalArgumentException(
@@ -60,10 +142,34 @@ public class AutoBidService {
             );
         }
 
+        // Find the configuration to identify its auction.
         AutoBid autoBid = autoBidRepository.findById(autoBidId)
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Automatic bid configuration not found."
                 ));
+
+        UUID auctionId = autoBid.getAuctionId();
+
+        if (auctionId == null) {
+            throw new IllegalStateException(
+                    "Automatic bid configuration has no auction ID."
+            );
+        }
+
+        // Use the same auction-level lock as the automatic bidding engine.
+        entityManager.createNativeQuery(
+                "SELECT pg_advisory_xact_lock(hashtext(?1))")
+                .setParameter(1, auctionId.toString())
+                .getResultList();
+
+        // Reload the latest database state after acquiring the lock.
+        entityManager.refresh(autoBid);
+
+        // Do not change an already exhausted or cancelled configuration.
+        if (autoBid.getStatus() == AutoBidStatus.CANCELLED
+                || autoBid.getStatus() == AutoBidStatus.EXHAUSTED) {
+            return;
+        }
 
         autoBid.setStatus(AutoBidStatus.CANCELLED);
 
