@@ -14,13 +14,14 @@ public interface BidRepository extends JpaRepository<Bid, UUID> {
 
     List<Bid> findByAuctionId(UUID auctionId);
 
-    // Find the highest valid bid for an auction
-    Optional<Bid> findTopByAuctionIdAndStatusOrderByAmountDesc(
+    // Find the highest valid bid.
+    // If amounts are equal, the earliest accepted bid wins.
+    Optional<Bid> findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
             UUID auctionId,
             BidStatus status
     );
 
-    // Find an existing bid using its idempotency key
+    // Find an existing bid using its idempotency key.
     Optional<Bid> findByAuctionIdAndIdempotencyKey(
             UUID auctionId,
             String idempotencyKey
