@@ -10,9 +10,13 @@ import com.customs.bidding_service.entity.BidType;
 import com.customs.bidding_service.repository.AutoBidRepository;
 import com.customs.bidding_service.repository.BidRepository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,9 +28,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,6 +48,12 @@ class AutoBiddingEngineServiceTest {
     @Mock
     private AuctionServiceClient auctionServiceClient;
 
+    @Mock
+    private EntityManager entityManager;
+
+    @Mock
+    private Query nativeQuery;
+
     @InjectMocks
     private AutoBiddingEngineService autoBiddingEngineService;
 
@@ -50,12 +63,24 @@ class AutoBiddingEngineServiceTest {
 
     @BeforeEach
     void setUp() {
+
         auctionId = UUID.randomUUID();
         normalBidderId = UUID.randomUUID();
         autoBidderId = UUID.randomUUID();
+
+        lenient().when(entityManager.createNativeQuery(anyString()))
+                .thenReturn(nativeQuery);
+
+        lenient().when(nativeQuery.setParameter(
+                eq(1), eq(auctionId.toString())))
+                .thenReturn(nativeQuery);
+
+        lenient().when(nativeQuery.getResultList())
+                .thenReturn(List.of());
     }
 
     private AuctionServiceClient.AuctionDetails activeAuction() {
+
         Instant now = Instant.now();
 
         return new AuctionServiceClient.AuctionDetails(
@@ -68,37 +93,47 @@ class AutoBiddingEngineServiceTest {
         );
     }
 
-    // Test 1: Automatic bid should be placed
-    // when the maximum amount allows it.
+    private Bid createBid(UUID bidderId, String amount) {
+
+        Bid bid = new Bid();
+
+        bid.setAuctionId(auctionId);
+        bid.setBidderId(bidderId);
+        bid.setAmount(new BigDecimal(amount));
+        bid.setStatus(BidStatus.VALID);
+
+        return bid;
+    }
+
+    private AutoBid createAutoBid(UUID bidderId, String maximumAmount) {
+
+        AutoBid autoBid = new AutoBid();
+
+        autoBid.setAuctionId(auctionId);
+        autoBid.setBidderId(bidderId);
+        autoBid.setMaximumAmount(new BigDecimal(maximumAmount));
+        autoBid.setStatus(AutoBidStatus.ACTIVE);
+
+        return autoBid;
+    }
+
+    // Test 1: Automatic bid should be placed when maximum allows it.
     @Test
     void shouldPlaceAutomaticBidWhenMaximumAllowsIt() {
 
         when(auctionServiceClient.getAuctionDetails(auctionId))
                 .thenReturn(activeAuction());
 
-        Bid highestBid = new Bid();
-        highestBid.setAuctionId(auctionId);
-        highestBid.setBidderId(normalBidderId);
-        highestBid.setAmount(new BigDecimal("25000"));
-        highestBid.setStatus(BidStatus.VALID);
-
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        auctionId,
-                        BidStatus.VALID
-                ))
-                .thenReturn(Optional.of(highestBid));
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "25000")));
 
-        AutoBid autoBid = new AutoBid();
-        autoBid.setAuctionId(auctionId);
-        autoBid.setBidderId(autoBidderId);
-        autoBid.setMaximumAmount(new BigDecimal("30000"));
-        autoBid.setStatus(AutoBidStatus.ACTIVE);
+        AutoBid autoBid = createAutoBid(autoBidderId, "30000");
 
         when(autoBidRepository.findByAuctionIdAndStatus(
-                auctionId,
-                AutoBidStatus.ACTIVE
-        )).thenReturn(new ArrayList<>(List.of(autoBid)));
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBid)));
 
         autoBiddingEngineService.processAutomaticBids(auctionId);
 
@@ -110,37 +145,23 @@ class AutoBiddingEngineServiceTest {
         ));
     }
 
-    // Test 2: Automatic bid must not exceed
-    // the configured maximum amount.
+    // Test 2: Automatic bid must not exceed the configured maximum.
     @Test
     void shouldNotExceedMaximumAmount() {
 
         when(auctionServiceClient.getAuctionDetails(auctionId))
                 .thenReturn(activeAuction());
 
-        Bid highestBid = new Bid();
-        highestBid.setAuctionId(auctionId);
-        highestBid.setBidderId(normalBidderId);
-        highestBid.setAmount(new BigDecimal("29500"));
-        highestBid.setStatus(BidStatus.VALID);
-
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        auctionId,
-                        BidStatus.VALID
-                ))
-                .thenReturn(Optional.of(highestBid));
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "29500")));
 
-        AutoBid autoBid = new AutoBid();
-        autoBid.setAuctionId(auctionId);
-        autoBid.setBidderId(autoBidderId);
-        autoBid.setMaximumAmount(new BigDecimal("30000"));
-        autoBid.setStatus(AutoBidStatus.ACTIVE);
+        AutoBid autoBid = createAutoBid(autoBidderId, "30000");
 
         when(autoBidRepository.findByAuctionIdAndStatus(
-                auctionId,
-                AutoBidStatus.ACTIVE
-        )).thenReturn(new ArrayList<>(List.of(autoBid)));
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBid)));
 
         autoBiddingEngineService.processAutomaticBids(auctionId);
 
@@ -155,22 +176,15 @@ class AutoBiddingEngineServiceTest {
                 .thenReturn(activeAuction());
 
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        auctionId,
-                        BidStatus.VALID
-                ))
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
                 .thenReturn(Optional.empty());
 
-        AutoBid autoBid = new AutoBid();
-        autoBid.setAuctionId(auctionId);
-        autoBid.setBidderId(autoBidderId);
-        autoBid.setMaximumAmount(new BigDecimal("5000"));
-        autoBid.setStatus(AutoBidStatus.ACTIVE);
+        AutoBid autoBid = createAutoBid(autoBidderId, "5000");
 
         when(autoBidRepository.findByAuctionIdAndStatus(
-                auctionId,
-                AutoBidStatus.ACTIVE
-        )).thenReturn(new ArrayList<>(List.of(autoBid)));
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBid)));
 
         autoBiddingEngineService.processAutomaticBids(auctionId);
 
@@ -227,10 +241,8 @@ class AutoBiddingEngineServiceTest {
         verify(bidRepository, never()).save(any(Bid.class));
 
         verify(bidRepository, never())
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        any(),
-                        any()
-                );
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        any(), any());
     }
 
     // Test 6: No automatic bid after auction end time.
@@ -254,10 +266,8 @@ class AutoBiddingEngineServiceTest {
         verify(bidRepository, never()).save(any(Bid.class));
 
         verify(bidRepository, never())
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                        any(),
-                        any()
-                );
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        any(), any());
     }
 
     // Test 7: Null auction ID should throw an exception.
@@ -272,7 +282,443 @@ class AutoBiddingEngineServiceTest {
         verifyNoInteractions(
                 auctionServiceClient,
                 bidRepository,
-                autoBidRepository
+                autoBidRepository,
+                entityManager
         );
     }
+
+    // Test 8: Two auto-bidders compete.
+    // A maximum = 30,000.
+    // B maximum = 35,000.
+    // Current highest = 25,000.
+    // Minimum increment = 1,000.
+    // B should bid 31,000, not 35,000.
+    @Test
+    void shouldPlaceMinimumRequiredBidWhenTwoAutoBiddersCompete() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "25000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository).save(argThat(bid ->
+                bid.getAmount().compareTo(new BigDecimal("31000")) == 0
+                        && bid.getBidType() == BidType.AUTOMATIC
+                        && bid.getStatus() == BidStatus.VALID
+                        && bid.getBidderId().equals(bidderB)
+        ));
+    }
+
+    // Test 9: Leading auto-bidder should raise their bid
+    // when their current highest bid is below the competing maximum + increment.
+    @Test
+    void shouldRaiseLeadingAutoBiddersBidToMinimumRequiredAmount() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(bidderB, "25000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository).save(argThat(bid ->
+                bid.getAmount().compareTo(new BigDecimal("31000")) == 0
+                        && bid.getBidderId().equals(bidderB)
+                        && bid.getBidType() == BidType.AUTOMATIC
+                        && bid.getStatus() == BidStatus.VALID
+        ));
+    }
+
+    // Test 10: Do not place another bid if the leading auto-bidder
+    // has already reached the minimum required amount.
+    @Test
+    void shouldNotPlaceAnotherBidWhenLeadingAutoBidderAlreadyHasRequiredAmount() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(bidderB, "31000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository, never()).save(any(Bid.class));
+    }
+
+    // Test 11: Losing auto-bidder becomes EXHAUSTED.
+    @Test
+    void shouldMarkLosingAutoBidderAsExhausted() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "25000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        // B should place 31,000.
+        verify(bidRepository).save(argThat(bid ->
+                bid.getAmount().compareTo(new BigDecimal("31000")) == 0
+                        && bid.getBidderId().equals(bidderB)
+                        && bid.getBidType() == BidType.AUTOMATIC
+        ));
+
+        // A can no longer compete.
+        verify(autoBidRepository).save(autoBidA);
+
+        assertEquals(
+                AutoBidStatus.EXHAUSTED,
+                autoBidA.getStatus()
+        );
+
+        // B remains active.
+        assertEquals(
+                AutoBidStatus.ACTIVE,
+                autoBidB.getStatus()
+        );
+    }
+
+    // Test 12: Auto-bidder becomes EXHAUSTED when
+    // the next required bid exceeds their own maximum.
+    @Test
+    void shouldExhaustAutoBidderWhenNextBidExceedsMaximum() {
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "29500")));
+
+        AutoBid autoBid = createAutoBid(autoBidderId, "30000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(List.of(autoBid)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        // Required next bid is 30,500, above the maximum.
+        verify(bidRepository, never()).save(any(Bid.class));
+
+        verify(autoBidRepository).save(autoBid);
+
+        assertEquals(
+                AutoBidStatus.EXHAUSTED,
+                autoBid.getStatus()
+        );
+    }
+
+    // Test 13: Three auto-bidders compete.
+    // A maximum = 30,000.
+    // B maximum = 35,000.
+    // C maximum = 40,000.
+    // Current highest = 25,000.
+    // Minimum increment = 1,000.
+    // C should win with 36,000.
+    @Test
+    void shouldDetermineCorrectWinnerWhenThreeAutoBiddersCompete() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+        UUID bidderC = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(normalBidderId, "25000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+        AutoBid autoBidC = createAutoBid(bidderC, "40000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(
+                        List.of(autoBidA, autoBidB, autoBidC)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        // Capture every automatic bid saved by the engine.
+        ArgumentCaptor<Bid> bidCaptor =
+                ArgumentCaptor.forClass(Bid.class);
+
+        verify(bidRepository, times(11)).save(bidCaptor.capture());
+
+        List<Bid> savedBids = bidCaptor.getAllValues();
+
+        // Expected bidding sequence.
+        List<String> expectedAmounts = List.of(
+                "26000",
+                "27000",
+                "28000",
+                "29000",
+                "30000",
+                "31000",
+                "32000",
+                "33000",
+                "34000",
+                "35000",
+                "36000"
+        );
+
+        List<UUID> expectedBidders = List.of(
+                bidderC,
+                bidderB,
+                bidderC,
+                bidderB,
+                bidderC,
+                bidderB,
+                bidderC,
+                bidderB,
+                bidderC,
+                bidderB,
+                bidderC
+        );
+
+        assertEquals(11, savedBids.size());
+
+        for (int i = 0; i < savedBids.size(); i++) {
+
+            assertEquals(
+                    0,
+                    savedBids.get(i).getAmount()
+                            .compareTo(new BigDecimal(expectedAmounts.get(i))),
+                    "Incorrect bid amount at sequence " + (i + 1)
+            );
+
+            assertEquals(
+                    expectedBidders.get(i),
+                    savedBids.get(i).getBidderId(),
+                    "Incorrect bidder at sequence " + (i + 1)
+            );
+
+            assertEquals(
+                    BidType.AUTOMATIC,
+                    savedBids.get(i).getBidType()
+            );
+
+            assertEquals(
+                    BidStatus.VALID,
+                    savedBids.get(i).getStatus()
+            );
+        }
+
+        // A and B must become exhausted.
+        assertEquals(AutoBidStatus.EXHAUSTED, autoBidA.getStatus());
+        assertEquals(AutoBidStatus.EXHAUSTED, autoBidB.getStatus());
+
+        // C remains active as the winning auto-bidder.
+        assertEquals(AutoBidStatus.ACTIVE, autoBidC.getStatus());
+
+        // Verify exhausted configurations were persisted.
+        verify(autoBidRepository).save(autoBidA);
+        verify(autoBidRepository).save(autoBidB);
+    }
+
+    // Test 14: An auto-bidder must not bid against their own normal bid.
+    // A has already placed a normal bid of 25,000.
+    // A maximum = 30,000.
+    // B maximum = 35,000.
+    // Minimum increment = 1,000.
+    // B must place the first automatic bid at 26,000.
+    // A may compete after B has outbid A's normal bid.
+    @Test
+    void shouldNotPlaceAutomaticBidAgainstOwnNormalBid() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(bidderA, "25000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "35000");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(
+                        List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        ArgumentCaptor<Bid> bidCaptor =
+                ArgumentCaptor.forClass(Bid.class);
+
+        verify(bidRepository, times(6)).save(bidCaptor.capture());
+
+        List<Bid> savedBids = bidCaptor.getAllValues();
+
+        // B must place the first automatic bid at 26,000.
+        assertEquals(
+                bidderB,
+                savedBids.get(0).getBidderId(),
+                "A must not bid against their own normal bid."
+        );
+
+        assertEquals(
+                0,
+                savedBids.get(0).getAmount()
+                        .compareTo(new BigDecimal("26000"))
+        );
+
+        // A may compete after B has placed the first bid.
+        List<String> expectedAmounts = List.of(
+                "26000",
+                "27000",
+                "28000",
+                "29000",
+                "30000",
+                "31000"
+        );
+
+        List<UUID> expectedBidders = List.of(
+                bidderB,
+                bidderA,
+                bidderB,
+                bidderA,
+                bidderB,
+                bidderB
+        );
+
+        for (int i = 0; i < savedBids.size(); i++) {
+
+            assertEquals(
+                    0,
+                    savedBids.get(i).getAmount()
+                            .compareTo(new BigDecimal(expectedAmounts.get(i))),
+                    "Incorrect amount at sequence " + (i + 1)
+            );
+
+            assertEquals(
+                    expectedBidders.get(i),
+                    savedBids.get(i).getBidderId(),
+                    "Incorrect bidder at sequence " + (i + 1)
+            );
+
+            assertEquals(
+                    BidType.AUTOMATIC,
+                    savedBids.get(i).getBidType()
+            );
+
+            assertEquals(
+                    BidStatus.VALID,
+                    savedBids.get(i).getStatus()
+            );
+        }
+
+        // A's maximum is exhausted.
+        assertEquals(
+                AutoBidStatus.EXHAUSTED,
+                autoBidA.getStatus()
+        );
+
+        // B remains active.
+        assertEquals(
+                AutoBidStatus.ACTIVE,
+                autoBidB.getStatus()
+        );
+
+        verify(autoBidRepository).save(autoBidA);
+    }
+        // Test 15: Handle a non-round competing maximum correctly.
+    // Current highest bid = 30,000.
+    // Bidder A maximum = 40,000.
+    // Bidder B maximum = 30,500.
+    // Minimum increment = 1,000.
+    // A should bid 31,000, not 32,000 or 40,000.
+    @Test
+    void shouldCalculateCorrectBidForNonRoundCompetingMaximum() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.of(createBid(bidderA, "30000")));
+
+        AutoBid autoBidA = createAutoBid(bidderA, "40000");
+        AutoBid autoBidB = createAutoBid(bidderB, "30500");
+
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(
+                        List.of(autoBidA, autoBidB)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        verify(bidRepository).save(argThat(bid ->
+                bid.getAmount().compareTo(new BigDecimal("31000")) == 0
+                        && bid.getBidderId().equals(bidderA)
+                        && bid.getBidType() == BidType.AUTOMATIC
+                        && bid.getStatus() == BidStatus.VALID
+        ));
+    }
+
 }
