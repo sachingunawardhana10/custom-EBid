@@ -8,10 +8,14 @@ import com.customs.bidding_service.service.CurrentBidCacheService;
 import com.customs.bidding_service.service.RedisService;
 
 import org.junit.jupiter.api.Test;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.lang.reflect.Field;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,12 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 @SpringBootTest
 @ActiveProfiles("mock-auction")
 class CurrentBidCacheIntegrationTest {
-
-    private static final UUID AUCTION_ID =
-            UUID.fromString("11111111-1111-1111-1111-111111111111");
-
-    private static final String CACHE_KEY =
-            "auction:highest-bid:" + AUCTION_ID;
 
     @Autowired
     private BidRepository bidRepository;
@@ -40,42 +38,144 @@ class CurrentBidCacheIntegrationTest {
     @Test
     void shouldRefreshRedisUsingHighestValidPostgresBid() {
 
-        // Read existing Redis value for restoration
-        String previousValue = redisService.get(CACHE_KEY);
+        // Create a unique auction ID for this test.
+        UUID testAuctionId = UUID.randomUUID();
+
+        String cacheKey =
+                "auction:highest-bid:" + testAuctionId;
+
+        // Read existing Redis value for restoration.
+        String previousValue = redisService.get(cacheKey);
 
         try {
-            // Read highest VALID bid from PostgreSQL
+            // Create the bid required by this test.
+            Bid testBid = new Bid();
+
+            testBid.setAuctionId(testAuctionId);
+            testBid.setBidderId(UUID.randomUUID());
+            testBid.setAmount(new BigDecimal("2000.00"));
+            testBid.setStatus(BidStatus.VALID);
+            testBid.setIdempotencyKey(UUID.randomUUID().toString());
+
+            // Save the test bid to PostgreSQL.
+            bidRepository.saveAndFlush(testBid);
+
+            // Read highest VALID bid from PostgreSQL.
             Optional<Bid> highestBid =
                     bidRepository
-                            .findTopByAuctionIdAndStatusOrderByAmountDesc(
-                                    AUCTION_ID,
+                            .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                                    testAuctionId,
                                     BidStatus.VALID
                             );
 
-            assertNotNull(highestBid.orElse(null),
-                    "An existing valid bid is required for this test.");
+            assertNotNull(
+                    highestBid.orElse(null),
+                    "The test bid should exist in PostgreSQL."
+            );
 
             String expectedAmount =
                     highestBid.get().getAmount().toPlainString();
 
-            // Refresh Redis from PostgreSQL
-            currentBidCacheService.refreshCache(AUCTION_ID);
+            // Refresh Redis from PostgreSQL.
+            currentBidCacheService.refreshCache(testAuctionId);
 
-            // Read updated Redis value
-            String actualAmount = redisService.get(CACHE_KEY);
+            // Read updated Redis value.
+            String actualAmount = redisService.get(cacheKey);
 
-            assertEquals(expectedAmount, actualAmount);
-
-            System.out.println("PostgreSQL highest bid: " + expectedAmount);
-            System.out.println("Redis cached value: " + actualAmount);
+            assertEquals(
+                    expectedAmount,
+                    actualAmount,
+                    "Redis should contain the highest valid PostgreSQL bid."
+            );
 
         } finally {
-            // Restore the original Redis state
+            // Remove only the bids created for this test auction.
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(testAuctionId)
+            );
+
+            // Restore the original Redis state.
             if (previousValue == null) {
-                redisService.delete(CACHE_KEY);
+                redisService.delete(cacheKey);
             } else {
-                redisService.save(CACHE_KEY, previousValue);
+                redisService.save(cacheKey, previousValue);
             }
         }
+    }
+
+    @Test
+    void shouldSelectEarliestAcceptedBidWhenAmountsAreEqual()
+            throws Exception {
+
+        UUID testAuctionId = UUID.randomUUID();
+
+        LocalDateTime earlierTime =
+                LocalDateTime.now().minusMinutes(10);
+
+        LocalDateTime laterTime =
+                LocalDateTime.now().minusMinutes(5);
+
+        Bid earlierBid = new Bid();
+
+        earlierBid.setAuctionId(testAuctionId);
+        earlierBid.setBidderId(UUID.randomUUID());
+        earlierBid.setAmount(new BigDecimal("30000"));
+        earlierBid.setStatus(BidStatus.VALID);
+
+        setCreatedAt(earlierBid, earlierTime);
+
+        Bid laterBid = new Bid();
+
+        laterBid.setAuctionId(testAuctionId);
+        laterBid.setBidderId(UUID.randomUUID());
+        laterBid.setAmount(new BigDecimal("30000"));
+        laterBid.setStatus(BidStatus.VALID);
+
+        setCreatedAt(laterBid, laterTime);
+
+        try {
+            // Save both bids in PostgreSQL.
+            bidRepository.saveAndFlush(earlierBid);
+            bidRepository.saveAndFlush(laterBid);
+
+            // Find the highest valid bid.
+            Optional<Bid> selectedBid =
+                    bidRepository
+                            .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                                    testAuctionId,
+                                    BidStatus.VALID
+                            );
+
+            assertNotNull(
+                    selectedBid.orElse(null),
+                    "A valid bid should be returned."
+            );
+
+            // The earliest accepted bid should be selected.
+            assertEquals(
+                    earlierBid.getId(),
+                    selectedBid.get().getId(),
+                    "The earliest accepted bid should win when amounts are equal."
+            );
+
+        } finally {
+            // Remove only the test bids.
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(testAuctionId)
+            );
+        }
+    }
+
+    private void setCreatedAt(
+            Bid bid,
+            LocalDateTime createdAt
+    ) throws Exception {
+
+        Field createdAtField =
+                Bid.class.getDeclaredField("createdAt");
+
+        createdAtField.setAccessible(true);
+
+        createdAtField.set(bid, createdAt);
     }
 }
