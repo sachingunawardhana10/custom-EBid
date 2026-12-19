@@ -44,7 +44,7 @@ public class CurrentBidCacheService {
         // PostgreSQL remains the source of truth
         Optional<Bid> highestBid =
                 bidRepository
-                        .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                        .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                                 auctionId,
                                 BidStatus.VALID
                         );
