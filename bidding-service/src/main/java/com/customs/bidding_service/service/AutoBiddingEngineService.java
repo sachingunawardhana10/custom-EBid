@@ -10,11 +10,14 @@ import com.customs.bidding_service.entity.BidType;
 import com.customs.bidding_service.repository.AutoBidRepository;
 import com.customs.bidding_service.repository.BidRepository;
 
+import jakarta.persistence.EntityManager;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -25,34 +28,49 @@ public class AutoBiddingEngineService {
     private final AutoBidRepository autoBidRepository;
     private final BidRepository bidRepository;
     private final AuctionServiceClient auctionServiceClient;
+    private final EntityManager entityManager;
 
     public AutoBiddingEngineService(
             AutoBidRepository autoBidRepository,
             BidRepository bidRepository,
-            AuctionServiceClient auctionServiceClient) {
+            AuctionServiceClient auctionServiceClient,
+            EntityManager entityManager) {
 
         this.autoBidRepository = autoBidRepository;
         this.bidRepository = bidRepository;
         this.auctionServiceClient = auctionServiceClient;
+        this.entityManager = entityManager;
     }
 
     @Transactional
     public void processAutomaticBids(UUID auctionId) {
 
         if (auctionId == null) {
-            throw new IllegalArgumentException("Auction ID is required.");
+            throw new IllegalArgumentException(
+                    "Auction ID is required.");
         }
 
-        // Get auction details from Auction Service
+        // 1. Acquire auction-level database lock.
+        entityManager.createNativeQuery(
+                "SELECT pg_advisory_xact_lock(hashtext(?1))")
+                .setParameter(1, auctionId.toString())
+                .getResultList();
+
+        // 2. Retrieve auction details.
         AuctionServiceClient.AuctionDetails auction =
                 auctionServiceClient.getAuctionDetails(auctionId);
 
-        if (auction == null
-                || !"ACTIVE".equalsIgnoreCase(auction.status())) {
+        if (auction == null) {
+            throw new IllegalStateException(
+                    "Auction details are unavailable.");
+        }
+
+        // Only process automatic bids for active auctions.
+        if (!"ACTIVE".equalsIgnoreCase(auction.status())) {
             return;
         }
 
-        // Validate auction start and end times
+        // 3. Validate auction time window.
         Instant now = Instant.now();
 
         if (auction.startTime() == null
@@ -68,102 +86,279 @@ public class AutoBiddingEngineService {
         if (startingPrice == null
                 || startingPrice.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalStateException(
-                    "Auction starting price must be valid."
-            );
+                    "Auction starting price must be valid.");
         }
 
         if (increment == null
                 || increment.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalStateException(
-                    "Auction minimum increment must be positive."
-            );
+                    "Auction minimum increment must be positive.");
         }
 
-        // Find current highest valid bid
+        // 4. Find current highest valid bid.
         Bid highestBid = bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
-                        BidStatus.VALID
-                )
+                        BidStatus.VALID)
                 .orElse(null);
 
-        // Get active automatic bidding configurations
+        // 5. Retrieve active automatic bidding configurations.
         List<AutoBid> activeAutoBids =
                 autoBidRepository.findByAuctionIdAndStatus(
                         auctionId,
-                        AutoBidStatus.ACTIVE
-                );
+                        AutoBidStatus.ACTIVE);
 
         if (activeAutoBids.isEmpty()) {
             return;
         }
 
+        // Validate maximum amounts.
+        for (AutoBid autoBid : activeAutoBids) {
+
+            if (autoBid.getMaximumAmount() == null) {
+                throw new IllegalStateException(
+                        "Active automatic bid has no maximum amount.");
+            }
+        }
+
+        // Keep a snapshot of originally active configurations.
+        List<AutoBid> allAutoBids =
+                new ArrayList<>(activeAutoBids);
+
         // Highest maximum first.
-        // If maximum amounts are equal, the earlier AutoBid wins.
-        activeAutoBids.sort(
-                Comparator.comparing(AutoBid::getMaximumAmount)
+        // Equal maximums: earlier configurations get priority.
+        sortAutoBids(activeAutoBids);
+
+        // 6. If no bid exists, start at the auction starting price.
+        if (highestBid == null) {
+
+            AutoBid firstBidder = activeAutoBids.get(0);
+
+            if (startingPrice.compareTo(
+                    firstBidder.getMaximumAmount()) > 0) {
+
+                // No active bidder can afford the starting price.
+                // Exhaust all active configurations.
+                for (AutoBid autoBid : activeAutoBids) {
+
+                    if (autoBid.getStatus() == AutoBidStatus.ACTIVE) {
+
+                        autoBid.setStatus(AutoBidStatus.EXHAUSTED);
+                        autoBidRepository.save(autoBid);
+                    }
+                }
+
+                return;
+            }
+
+            highestBid = saveAutomaticBid(
+                    auctionId,
+                    firstBidder,
+                    startingPrice);
+        }
+
+        // 7. Continue automatic competition.
+        while (true) {
+
+            BigDecimal nextAmount =
+                    highestBid.getAmount().add(increment);
+
+            AutoBid currentLeader = findAutoBidByBidder(
+                    activeAutoBids,
+                    highestBid.getBidderId());
+
+            // Current highest bid belongs to a normal bidder.
+            if (currentLeader == null) {
+
+                UUID highestBidderId = highestBid.getBidderId();
+
+                AutoBid nextBidder = activeAutoBids.stream()
+                        .filter(autoBid ->
+                                autoBid.getStatus() == AutoBidStatus.ACTIVE)
+                        .filter(autoBid ->
+                                !autoBid.getBidderId().equals(highestBidderId))
+                        .filter(autoBid ->
+                                autoBid.getMaximumAmount()
+                                        .compareTo(nextAmount) >= 0)
+                        .findFirst()
+                        .orElse(null);
+
+                if (nextBidder == null) {
+
+                    markExhaustedBelow(
+                            activeAutoBids,
+                            nextAmount);
+
+                    return;
+                }
+
+                highestBid = saveAutomaticBid(
+                        auctionId,
+                        nextBidder,
+                        nextAmount);
+
+                continue;
+            }
+
+            // Find the strongest competing active bidder.
+            UUID currentLeaderId = currentLeader.getBidderId();
+
+            AutoBid challenger = activeAutoBids.stream()
+                    .filter(autoBid ->
+                            autoBid.getStatus() == AutoBidStatus.ACTIVE)
+                    .filter(autoBid ->
+                            !autoBid.getBidderId().equals(currentLeaderId))
+                    .filter(autoBid ->
+                            autoBid.getMaximumAmount()
+                                    .compareTo(nextAmount) >= 0)
+                    .findFirst()
+                    .orElse(null);
+
+            // A competitor can still place another bid.
+            if (challenger != null) {
+
+                highestBid = saveAutomaticBid(
+                        auctionId,
+                        challenger,
+                        nextAmount);
+
+                continue;
+            }
+
+            // No competitor can place the next bid.
+            // Exhaust competing bidders whose maximum is
+            // below the next required bid.
+            for (AutoBid autoBid : activeAutoBids) {
+
+                if (autoBid.getStatus() == AutoBidStatus.ACTIVE
+                        && !autoBid.getBidderId().equals(currentLeaderId)
+                        && autoBid.getMaximumAmount()
+                                .compareTo(nextAmount) < 0) {
+
+                    autoBid.setStatus(AutoBidStatus.EXHAUSTED);
+                    autoBidRepository.save(autoBid);
+                }
+            }
+
+            // Find the highest competing maximum.
+            BigDecimal competingMaximum = allAutoBids.stream()
+                    .filter(autoBid ->
+                            !autoBid.getBidderId().equals(currentLeaderId))
+                    .map(AutoBid::getMaximumAmount)
+                    .filter(amount -> amount != null)
+                    .max(BigDecimal::compareTo)
+                    .orElse(BigDecimal.ZERO);
+
+            // Calculate the smallest valid bid that exceeds
+            // the competing maximum while following the auction increment.
+            BigDecimal finalCompetitiveAmount;
+
+            if (competingMaximum.compareTo(startingPrice) < 0) {
+
+                finalCompetitiveAmount = startingPrice;
+
+            } else {
+
+                BigDecimal incrementsRequired = competingMaximum
+                        .subtract(startingPrice)
+                        .divideToIntegralValue(increment)
+                        .add(BigDecimal.ONE);
+
+                finalCompetitiveAmount = startingPrice.add(
+                        incrementsRequired.multiply(increment));
+            }
+
+            // Place another bid only when it is higher than
+            // the current highest bid and within the leader's maximum.
+            if (finalCompetitiveAmount.compareTo(
+                    highestBid.getAmount()) > 0
+                    && finalCompetitiveAmount.compareTo(
+                            currentLeader.getMaximumAmount()) <= 0) {
+
+                saveAutomaticBid(
+                        auctionId,
+                        currentLeader,
+                        finalCompetitiveAmount);
+            }
+
+            return;
+        }
+    }
+
+    /**
+     * Sort automatic bidders by maximum amount descending.
+     * Earlier configurations get priority when maximums are equal.
+     */
+    private void sortAutoBids(List<AutoBid> autoBids) {
+
+        autoBids.sort(
+                Comparator.comparing(
+                        AutoBid::getMaximumAmount)
                         .reversed()
                         .thenComparing(
                                 AutoBid::getCreatedAt,
                                 Comparator.nullsLast(
-                                        Comparator.naturalOrder()
-                                )
-                        )
+                                        Comparator.naturalOrder()))
         );
+    }
 
-        AutoBid leadingAutoBid = activeAutoBids.get(0);
+    /**
+     * Find an automatic bidding configuration
+     * belonging to the specified bidder.
+     */
+    private AutoBid findAutoBidByBidder(
+            List<AutoBid> autoBids,
+            UUID bidderId) {
 
-        // Do not allow a bidder to bid against their own highest bid.
-        if (highestBid != null
-                && highestBid.getBidderId().equals(
-                        leadingAutoBid.getBidderId())) {
-            return;
-        }
+        return autoBids.stream()
+                .filter(autoBid ->
+                        autoBid.getBidderId().equals(bidderId))
+                .findFirst()
+                .orElse(null);
+    }
 
-        BigDecimal nextBidAmount;
+    /**
+     * Save an automatic bid.
+     */
+    private Bid saveAutomaticBid(
+            UUID auctionId,
+            AutoBid autoBid,
+            BigDecimal amount) {
 
-        if (highestBid == null) {
+        Bid bid = new Bid();
 
-            // First automatic bid starts at the auction starting price.
-            nextBidAmount = startingPrice;
+        bid.setAuctionId(auctionId);
+        bid.setBidderId(autoBid.getBidderId());
+        bid.setAmount(amount);
+        bid.setBidType(BidType.AUTOMATIC);
+        bid.setStatus(BidStatus.VALID);
+        bid.setIdempotencyKey(null);
 
-        } else {
+        Bid savedBid = bidRepository.save(bid);
 
-            // Find the highest maximum belonging to another bidder.
-            BigDecimal secondHighestMaximum = BigDecimal.ZERO;
+        return savedBid != null ? savedBid : bid;
+    }
 
-            for (AutoBid autoBid : activeAutoBids) {
-                if (!autoBid.getBidderId().equals(
-                        leadingAutoBid.getBidderId())) {
+    /**
+     * Mark active automatic bidders as EXHAUSTED
+     * when their maximum is below the specified amount.
+     */
+    private void markExhaustedBelow(
+            List<AutoBid> autoBids,
+            BigDecimal amount) {
 
-                    secondHighestMaximum = autoBid.getMaximumAmount();
-                    break;
-                }
+        for (AutoBid autoBid : autoBids) {
+
+            if (autoBid.getStatus() != AutoBidStatus.ACTIVE) {
+                continue;
             }
 
-            // Calculate the next automatic bid.
-            BigDecimal competingAmount =
-                    highestBid.getAmount().max(secondHighestMaximum);
+            if (autoBid.getMaximumAmount()
+                    .compareTo(amount) < 0) {
 
-            nextBidAmount = competingAmount.add(increment);
+                autoBid.setStatus(AutoBidStatus.EXHAUSTED);
+                autoBidRepository.save(autoBid);
+            }
         }
-
-        // Do not exceed the leading bidder's private maximum.
-        if (nextBidAmount.compareTo(
-                leadingAutoBid.getMaximumAmount()) > 0) {
-            return;
-        }
-
-        // Create automatic bid
-        Bid automaticBid = new Bid();
-
-        automaticBid.setAuctionId(auctionId);
-        automaticBid.setBidderId(leadingAutoBid.getBidderId());
-        automaticBid.setAmount(nextBidAmount);
-        automaticBid.setBidType(BidType.AUTOMATIC);
-        automaticBid.setStatus(BidStatus.VALID);
-        automaticBid.setIdempotencyKey(null);
-
-        bidRepository.save(automaticBid);
     }
 }
