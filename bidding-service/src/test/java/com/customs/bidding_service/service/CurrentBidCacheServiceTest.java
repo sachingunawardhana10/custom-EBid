@@ -41,7 +41,7 @@ class CurrentBidCacheServiceTest {
         highestBid.setStatus(BidStatus.VALID);
 
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
                         BidStatus.VALID))
                 .thenReturn(Optional.of(highestBid));
@@ -60,7 +60,7 @@ class CurrentBidCacheServiceTest {
         UUID auctionId = UUID.randomUUID();
 
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
                         BidStatus.VALID))
                 .thenReturn(Optional.empty());
@@ -83,7 +83,7 @@ class CurrentBidCacheServiceTest {
         highestBid.setStatus(BidStatus.VALID);
 
         when(bidRepository
-                .findTopByAuctionIdAndStatusOrderByAmountDesc(
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
                         BidStatus.VALID))
                 .thenReturn(Optional.of(highestBid));
