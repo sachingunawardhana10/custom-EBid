@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -109,8 +110,16 @@ public class BidController {
         AuctionServiceClient.AuctionDetails auction;
 
         try {
+
             auction = auctionServiceClient.getAuctionDetails(auctionId);
+
+        } catch (HttpClientErrorException.NotFound exception) {
+
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body("Auction not found.");
+
         } catch (Exception exception) {
+
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body("Unable to retrieve auction details. Please try again later.");
         }
@@ -157,7 +166,7 @@ public class BidController {
 
         // 9. Find the highest valid bid for this auction
         Optional<Bid> highestBid =
-                bidRepository.findTopByAuctionIdAndStatusOrderByAmountDesc(
+                bidRepository.findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
                         BidStatus.VALID
                 );
