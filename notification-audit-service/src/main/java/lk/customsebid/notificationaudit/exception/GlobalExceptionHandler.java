@@ -21,7 +21,16 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.NOT_FOUND, exception.getMessage(), request);
     }
 
-    // when the X-User-Id header is not sent
+    // when a user who is not an admin asks for the audit records
+    @ExceptionHandler(AuditAccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleAuditAccessDenied(
+            AuditAccessDeniedException exception,
+            HttpServletRequest request
+    ) {
+        return buildErrorResponse(HttpStatus.FORBIDDEN, exception.getMessage(), request);
+    }
+
+    // when a required header (X-User-Id or X-User-Role) is not sent
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ErrorResponse> handleMissingHeader(
             MissingRequestHeaderException exception,
