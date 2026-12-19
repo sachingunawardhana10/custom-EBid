@@ -1,0 +1,14 @@
+package lk.customsebid.notificationaudit.kafka;
+
+public final class KafkaTopics {
+
+    // published by the auction service (Member 3)
+    public static final String WINNER_DECLARED = "winner-declared";
+
+    // published by the payment service
+    public static final String PAYMENT_COMPLETED = "payment-completed";
+    public static final String PAYMENT_FAILED = "payment-failed";
+
+    private KafkaTopics() {
+    }
+}
