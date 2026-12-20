@@ -13,6 +13,15 @@ import MyAuctions from './pages/officer/MyAuctions'
 import MyItems from './pages/officer/MyItems'
 import AuctionResults from './pages/officer/AuctionResults'
 
+import LandingPage from './pages/bidder/LandingPage'
+import Register from './pages/bidder/Register'
+import Login from './pages/bidder/Login'
+import LiveAuctions from './pages/bidder/LiveAuctions'
+import MyBids from './pages/bidder/MyBids'
+import Notifications from './pages/bidder/Notifications'
+import AuctionDetails from './pages/bidder/AuctionDetails'
+import Watchlist from './pages/bidder/Watchlist'
+
 import './App.css'
 
 function App() {
@@ -20,7 +29,43 @@ function App() {
     <Routes>
       <Route
         path="/"
-        element={<Navigate to="/admin/dashboard" replace />}
+         element={<LandingPage />}
+      />
+
+
+      <Route
+        path="/bidder/register"
+          element={<Register />}
+      />
+
+      <Route
+        path="/bidder/login"
+          element={<Login />}
+      />
+
+      <Route 
+        path="/bidder/auctions" 
+          element={<LiveAuctions />} 
+      />
+
+      <Route 
+        path="/bidder/my-bids" 
+          element={<MyBids />} 
+      />
+
+      <Route 
+        path="/bidder/notifications" 
+          element={<Notifications />} 
+      />
+
+      <Route 
+        path="/bidder/auction/:id" 
+          element={<AuctionDetails />} 
+      />
+
+      <Route 
+        path="/bidder/watchlist" 
+          element={<Watchlist />} 
       />
 
       {/* ADMIN PORTAL */}
