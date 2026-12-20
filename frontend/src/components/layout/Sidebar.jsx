@@ -4,8 +4,8 @@ function Sidebar() {
   const menuItems = [
     { label: 'Dashboard', path: '/admin/dashboard', icon: '⌂' },
     { label: 'User Management', path: '/admin/users', icon: '♙' },
-    { label: 'Item Management', path: '/officer/items', icon: '▤' },
-    { label: 'Auction Management', path: '/officer/auctions', icon: '◇' },
+    { label: 'Item Management', path: '/admin/items', icon: '▤' },
+    { label: 'Auction Management', path: '/admin/auctions', icon: '◇' },
     { label: 'Reports', path: '/admin/reports', icon: '▥' },
   ]
 
