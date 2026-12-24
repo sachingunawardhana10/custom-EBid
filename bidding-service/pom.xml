@@ -48,6 +48,12 @@
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
+        <!-- Apache Kafka -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
+
         <!-- PostgreSQL -->
         <dependency>
             <groupId>org.postgresql</groupId>
@@ -106,7 +112,6 @@
                         <goals>
                             <goal>compile</goal>
                         </goals>
-
                         <configuration>
                             <annotationProcessorPaths>
                                 <path>
@@ -123,7 +128,6 @@
                         <goals>
                             <goal>testCompile</goal>
                         </goals>
-
                         <configuration>
                             <annotationProcessorPaths>
                                 <path>
@@ -134,6 +138,7 @@
                         </configuration>
                     </execution>
                 </executions>
+
             </plugin>
 
         </plugins>
