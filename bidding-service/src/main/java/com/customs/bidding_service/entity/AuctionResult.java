@@ -47,6 +47,10 @@ public class AuctionResult {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    // Tracks whether the winner-declared Kafka event was successfully published.
+    @Column(name = "winner_event_sent", nullable = false)
+    private boolean winnerEventSent = false;
+
     public AuctionResult() {
     }
 
@@ -96,5 +100,13 @@ public class AuctionResult {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public boolean isWinnerEventSent() {
+        return winnerEventSent;
+    }
+
+    public void setWinnerEventSent(boolean winnerEventSent) {
+        this.winnerEventSent = winnerEventSent;
     }
 }
