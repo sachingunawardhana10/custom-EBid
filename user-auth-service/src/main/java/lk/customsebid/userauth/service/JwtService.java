@@ -1,3 +1,4 @@
+
 package lk.customsebid.userauth.service;
 
 import io.jsonwebtoken.Claims;
@@ -37,6 +38,14 @@ public class JwtService {
 
         return Jwts.builder()
                 .subject(userDetails.getUsername())
+                .claim("userId", customUser.getUserId().toString())
+                .claim(
+                        "roles",
+                        customUser.getAuthorities()
+                                .stream()
+                                .map(authority -> authority.getAuthority())
+                                .toList()
+                )
                 .claim(
                         "credentialVersion",
                         customUser.getCredentialVersion()
@@ -51,18 +60,18 @@ public class JwtService {
         return extractAllClaims(token).getSubject();
     }
 
-    public boolean isTokenValid(
-            String token,
-            UserDetails userDetails
-    ) {
+    public boolean isTokenValid(String token, UserDetails userDetails) {
+
         try {
             Claims claims = extractAllClaims(token);
 
             String username = claims.getSubject();
             Date expiration = claims.getExpiration();
 
-            Number tokenVersion =
-                    claims.get("credentialVersion", Number.class);
+            Number tokenVersion = claims.get(
+                    "credentialVersion",
+                    Number.class
+            );
 
             if (!(userDetails instanceof CustomUserDetails customUser)
                     || tokenVersion == null) {

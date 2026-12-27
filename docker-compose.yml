@@ -10,6 +10,9 @@ services:
       - customs-ebid-network
 
   user-auth-service:
+    build:
+      context: ./user-auth-service
+      dockerfile: Dockerfile
     image: customs-ebid-user-auth:1.0
     container_name: user-auth-service
     environment:
