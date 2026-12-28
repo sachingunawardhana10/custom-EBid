@@ -1,4 +1,3 @@
-
 package com.customs.bidding_service.service;
 
 import com.customs.bidding_service.client.AuctionServiceClient;
@@ -127,6 +126,7 @@ public class AutoBiddingEngineService {
 
         // Highest maximum first.
         // Equal maximums: earlier configurations get priority.
+        // Equal creation times: smaller ID gets priority.
         sortAutoBids(activeAutoBids);
 
         // 6. If no bid exists, start at the auction starting price.
@@ -286,8 +286,10 @@ public class AutoBiddingEngineService {
     }
 
     /**
-     * Sort automatic bidders by maximum amount descending.
-     * Earlier configurations get priority when maximums are equal.
+     * Sort automatic bidders by:
+     * 1. Maximum amount descending.
+     * 2. Creation time ascending.
+     * 3. ID ascending.
      */
     private void sortAutoBids(List<AutoBid> autoBids) {
 
@@ -297,6 +299,10 @@ public class AutoBiddingEngineService {
                         .reversed()
                         .thenComparing(
                                 AutoBid::getCreatedAt,
+                                Comparator.nullsLast(
+                                        Comparator.naturalOrder()))
+                        .thenComparing(
+                                AutoBid::getId,
                                 Comparator.nullsLast(
                                         Comparator.naturalOrder()))
         );

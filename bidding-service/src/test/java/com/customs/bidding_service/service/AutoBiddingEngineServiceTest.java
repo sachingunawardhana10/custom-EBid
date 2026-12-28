@@ -714,4 +714,56 @@ class AutoBiddingEngineServiceTest {
         assertEquals(BidType.AUTOMATIC, savedBids.get(0).getBidType());
         assertEquals(BidStatus.VALID, savedBids.get(0).getStatus());
     }
+        // Test 17: Equal maximum and creation time must use ID as a deterministic fallback.
+    @Test
+    void shouldUseIdAsTieBreakerWhenMaximumAndCreatedAtAreEqual() {
+
+        UUID bidderA = UUID.randomUUID();
+        UUID bidderB = UUID.randomUUID();
+
+        when(auctionServiceClient.getAuctionDetails(auctionId))
+                .thenReturn(activeAuction());
+
+        when(bidRepository
+                .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
+                        auctionId, BidStatus.VALID))
+                .thenReturn(Optional.empty());
+
+        AutoBid autoBidA = createAutoBid(bidderA, "30000");
+        AutoBid autoBidB = createAutoBid(bidderB, "30000");
+
+        LocalDateTime sameTime =
+                LocalDateTime.of(2026, 1, 1, 10, 0);
+
+        UUID smallerId =
+                UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+        UUID largerId =
+                UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+        ReflectionTestUtils.setField(autoBidA, "id", smallerId);
+        ReflectionTestUtils.setField(autoBidB, "id", largerId);
+
+        ReflectionTestUtils.setField(autoBidA, "createdAt", sameTime);
+        ReflectionTestUtils.setField(autoBidB, "createdAt", sameTime);
+
+        // Intentionally provide the larger ID first.
+        when(autoBidRepository.findByAuctionIdAndStatus(
+                auctionId, AutoBidStatus.ACTIVE))
+                .thenReturn(new ArrayList<>(
+                        List.of(autoBidB, autoBidA)));
+
+        autoBiddingEngineService.processAutomaticBids(auctionId);
+
+        ArgumentCaptor<Bid> bidCaptor =
+                ArgumentCaptor.forClass(Bid.class);
+
+        verify(bidRepository, atLeastOnce()).save(bidCaptor.capture());
+
+        assertEquals(
+                bidderA,
+                bidCaptor.getAllValues().get(0).getBidderId(),
+                "Smaller AutoBid ID must receive priority when maximum and createdAt are equal."
+        );
+    }
 }
