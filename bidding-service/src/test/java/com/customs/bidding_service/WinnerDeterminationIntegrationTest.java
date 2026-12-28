@@ -1,3 +1,4 @@
+
 package com.customs.bidding_service;
 
 import com.customs.bidding_service.client.AuctionServiceClient;
@@ -6,6 +7,8 @@ import com.customs.bidding_service.entity.Bid;
 import com.customs.bidding_service.entity.BidStatus;
 import com.customs.bidding_service.repository.AuctionResultRepository;
 import com.customs.bidding_service.repository.BidRepository;
+
+import io.jsonwebtoken.Jwts;
 
 import org.json.JSONObject;
 
@@ -22,13 +25,19 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -45,7 +54,11 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "JWT_SECRET=0123456789abcdef0123456789abcdef",
+        "JWT_ALGORITHM=HS256",
+        "JWT_SECRET_BASE64=false"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("mock-auction")
 class WinnerDeterminationIntegrationTest {
@@ -62,8 +75,52 @@ class WinnerDeterminationIntegrationTest {
     @MockitoBean
     private AuctionServiceClient auctionServiceClient;
 
+    private String authorizationToken;
+
+    private static final String TEST_SECRET =
+            "0123456789abcdef0123456789abcdef";
+
+    private SecretKey getTestSigningKey() {
+
+        return new SecretKeySpec(
+                TEST_SECRET.getBytes(StandardCharsets.UTF_8),
+                "HmacSHA256"
+        );
+    }
+
+    private String generateTestToken() {
+
+        Instant now = Instant.now();
+
+        return Jwts.builder()
+                .subject("test-bidder")
+                .claim("userId", UUID.randomUUID().toString())
+                .claim("roles", List.of("ROLE_BIDDER"))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(3600)))
+                .signWith(getTestSigningKey(), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    private MockHttpServletRequestBuilder authenticatedGet(
+            UUID auctionId
+    ) {
+
+        return get(
+                "/api/auctions/{auctionId}/result",
+                auctionId
+        )
+                .header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + authorizationToken
+                )
+                .accept(MediaType.APPLICATION_JSON);
+    }
+
     @BeforeEach
     void setUpAuctionServiceMock() {
+
+        authorizationToken = generateTestToken();
 
         Instant now = Instant.now();
 
@@ -186,8 +243,7 @@ class WinnerDeterminationIntegrationTest {
             );
 
             MvcResult response = mockMvc.perform(
-                    get("/api/auctions/{auctionId}/result", auctionId)
-                            .accept(MediaType.APPLICATION_JSON)
+                    authenticatedGet(auctionId)
             ).andReturn();
 
             assertEquals(
@@ -288,10 +344,7 @@ class WinnerDeterminationIntegrationTest {
                         startLatch.await();
 
                         return mockMvc.perform(
-                                get(
-                                        "/api/auctions/{auctionId}/result",
-                                        auctionId
-                                ).accept(MediaType.APPLICATION_JSON)
+                                authenticatedGet(auctionId)
                         ).andReturn();
                     });
 
@@ -303,10 +356,7 @@ class WinnerDeterminationIntegrationTest {
                         startLatch.await();
 
                         return mockMvc.perform(
-                                get(
-                                        "/api/auctions/{auctionId}/result",
-                                        auctionId
-                                ).accept(MediaType.APPLICATION_JSON)
+                                authenticatedGet(auctionId)
                         ).andReturn();
                     });
 
@@ -450,8 +500,7 @@ class WinnerDeterminationIntegrationTest {
             );
 
             MvcResult response = mockMvc.perform(
-                    get("/api/auctions/{auctionId}/result", auctionId)
-                            .accept(MediaType.APPLICATION_JSON)
+                    authenticatedGet(auctionId)
             ).andReturn();
 
             assertEquals(
@@ -526,8 +575,7 @@ class WinnerDeterminationIntegrationTest {
             );
 
             mockMvc.perform(
-                    get("/api/auctions/{auctionId}/result", auctionId)
-                            .accept(MediaType.APPLICATION_JSON)
+                    authenticatedGet(auctionId)
             )
             .andExpect(status().isNotFound());
 
@@ -561,8 +609,7 @@ class WinnerDeterminationIntegrationTest {
         .getAuctionDetails(auctionId);
 
         mockMvc.perform(
-                get("/api/auctions/{auctionId}/result", auctionId)
-                        .accept(MediaType.APPLICATION_JSON)
+                authenticatedGet(auctionId)
         )
         .andExpect(status().isNotFound());
 
@@ -587,8 +634,7 @@ class WinnerDeterminationIntegrationTest {
         .getAuctionDetails(auctionId);
 
         mockMvc.perform(
-                get("/api/auctions/{auctionId}/result", auctionId)
-                        .accept(MediaType.APPLICATION_JSON)
+                authenticatedGet(auctionId)
         )
         .andExpect(status().isServiceUnavailable());
 

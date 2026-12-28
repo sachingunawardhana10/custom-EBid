@@ -55,7 +55,15 @@ public class AutoBidService {
     }
 
     @Transactional
-    public AutoBid createOrUpdateAutoBid(AutoBidRequest request) {
+    public AutoBid createOrUpdateAutoBid(
+            AutoBidRequest request,
+            UUID authenticatedBidderId) {
+
+        if (authenticatedBidderId == null) {
+            throw new SecurityException(
+                    "Authenticated bidder ID is required."
+            );
+        }
 
         if (request == null
                 || request.auctionId() == null
@@ -68,15 +76,23 @@ public class AutoBidService {
             );
         }
 
+        // Prevent a user from submitting another bidder's ID.
+        if (!authenticatedBidderId.equals(request.bidderId())) {
+            throw new SecurityException(
+                    "You cannot create an automatic bid for another user."
+            );
+        }
+
+        // Always use the authenticated user's ID.
         AutoBid autoBid = autoBidRepository
                 .findByAuctionIdAndBidderId(
                         request.auctionId(),
-                        request.bidderId()
+                        authenticatedBidderId
                 )
                 .orElseGet(AutoBid::new);
 
         autoBid.setAuctionId(request.auctionId());
-        autoBid.setBidderId(request.bidderId());
+        autoBid.setBidderId(authenticatedBidderId);
         autoBid.setMaximumAmount(request.maximumAmount());
         autoBid.setStatus(AutoBidStatus.ACTIVE);
 
@@ -134,16 +150,19 @@ public class AutoBidService {
     }
 
     @Transactional
-    public void cancelAutoBid(UUID autoBidId) {
+    public void cancelAutoBid(
+            UUID autoBidId,
+            UUID authenticatedBidderId) {
 
-        if (autoBidId == null) {
+        if (autoBidId == null || authenticatedBidderId == null) {
             throw new IllegalArgumentException(
-                    "Auto-bid ID is required."
+                    "Auto-bid ID and authenticated bidder ID are required."
             );
         }
 
-        // Find the configuration to identify its auction.
-        AutoBid autoBid = autoBidRepository.findById(autoBidId)
+        // Find the configuration only if it belongs to this authenticated bidder.
+        AutoBid autoBid = autoBidRepository
+                .findByIdAndBidderId(autoBidId, authenticatedBidderId)
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Automatic bid configuration not found."
                 ));
@@ -164,6 +183,13 @@ public class AutoBidService {
 
         // Reload the latest database state after acquiring the lock.
         entityManager.refresh(autoBid);
+
+        // Verify ownership again after acquiring the lock.
+        if (!authenticatedBidderId.equals(autoBid.getBidderId())) {
+            throw new SecurityException(
+                    "You are not allowed to cancel this automatic bid."
+            );
+        }
 
         // Do not change an already exhausted or cancelled configuration.
         if (autoBid.getStatus() == AutoBidStatus.CANCELLED

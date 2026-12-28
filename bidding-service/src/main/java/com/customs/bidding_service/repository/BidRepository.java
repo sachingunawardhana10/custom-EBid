@@ -5,6 +5,8 @@ import com.customs.bidding_service.entity.Bid;
 import com.customs.bidding_service.entity.BidStatus;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,5 +27,15 @@ public interface BidRepository extends JpaRepository<Bid, UUID> {
     Optional<Bid> findByAuctionIdAndIdempotencyKey(
             UUID auctionId,
             String idempotencyKey
+    );
+
+    // Find all auction IDs that contain valid bids.
+    @Query("""
+            SELECT DISTINCT b.auctionId
+            FROM Bid b
+            WHERE b.status = :status
+            """)
+    List<UUID> findDistinctAuctionIdsByStatus(
+            @Param("status") BidStatus status
     );
 }

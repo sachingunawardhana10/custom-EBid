@@ -29,6 +29,12 @@ public interface AutoBidRepository extends JpaRepository<AutoBid, UUID> {
             UUID bidderId
     );
 
+    // Find an auto-bid configuration owned by a specific bidder.
+    Optional<AutoBid> findByIdAndBidderId(
+            UUID id,
+            UUID bidderId
+    );
+
     @Query("""
             SELECT DISTINCT a.auctionId
             FROM AutoBid a

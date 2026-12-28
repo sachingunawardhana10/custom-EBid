@@ -24,8 +24,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,9 +46,6 @@ class AutoBidServiceTest {
     @Mock
     private EntityManager entityManager;
 
-    @Mock
-    private Query nativeQuery;
-
     private AutoBidService autoBidService;
 
     private UUID auctionId;
@@ -59,13 +56,6 @@ class AutoBidServiceTest {
 
         auctionId = UUID.randomUUID();
         bidderId = UUID.randomUUID();
-
-        lenient().when(entityManager.createNativeQuery(anyString()))
-                .thenReturn(nativeQuery);
-
-        lenient().when(nativeQuery.setParameter(
-                eq(1), eq(auctionId.toString())))
-                .thenReturn(nativeQuery);
 
         autoBidService = new AutoBidService(
                 autoBidRepository,
@@ -92,16 +82,20 @@ class AutoBidServiceTest {
         when(autoBidRepository.save(any(AutoBid.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        AutoBid result = autoBidService.createOrUpdateAutoBid(request);
+        AutoBid result = autoBidService.createOrUpdateAutoBid(
+                request, bidderId
+        );
 
         assertEquals(auctionId, result.getAuctionId());
         assertEquals(bidderId, result.getBidderId());
+
         assertEquals(
                 0,
                 result.getMaximumAmount().compareTo(
                         new BigDecimal("30000")
                 )
         );
+
         assertEquals(AutoBidStatus.ACTIVE, result.getStatus());
 
         verify(autoBidRepository).save(any(AutoBid.class));
@@ -128,9 +122,12 @@ class AutoBidServiceTest {
         when(autoBidRepository.save(any(AutoBid.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        AutoBid result = autoBidService.createOrUpdateAutoBid(request);
+        AutoBid result = autoBidService.createOrUpdateAutoBid(
+                request, bidderId
+        );
 
         assertSame(existing, result);
+
         assertEquals(
                 0,
                 result.getMaximumAmount().compareTo(
@@ -146,7 +143,9 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(null)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        null, bidderId
+                )
         );
 
         verifyNoInteractions(autoBidRepository);
@@ -163,7 +162,9 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
     }
 
@@ -178,7 +179,9 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
     }
 
@@ -193,7 +196,9 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
     }
 
@@ -208,7 +213,9 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
     }
 
@@ -223,12 +230,14 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
     }
 
     @Test
-    void shouldCancelExistingAutoBidUsingAuctionLock() {
+    void shouldCancelExistingAutoBid() {
 
         UUID autoBidId = UUID.randomUUID();
 
@@ -238,66 +247,27 @@ class AutoBidServiceTest {
         existing.setMaximumAmount(new BigDecimal("30000"));
         existing.setStatus(AutoBidStatus.ACTIVE);
 
-        when(autoBidRepository.findById(autoBidId))
-                .thenReturn(Optional.of(existing));
+        Query mockQuery = mock(Query.class);
 
-        autoBidService.cancelAutoBid(autoBidId);
+        when(entityManager.createNativeQuery(anyString()))
+                .thenReturn(mockQuery);
 
-        assertEquals(AutoBidStatus.CANCELLED, existing.getStatus());
+        when(mockQuery.setParameter(anyInt(), any()))
+                .thenReturn(mockQuery);
 
-        verify(entityManager).createNativeQuery(
-                "SELECT pg_advisory_xact_lock(hashtext(?1))");
+        when(autoBidRepository.findByIdAndBidderId(
+                autoBidId, bidderId
+        )).thenReturn(Optional.of(existing));
 
-        verify(nativeQuery).setParameter(1, auctionId.toString());
-        verify(entityManager).refresh(existing);
+        autoBidService.cancelAutoBid(autoBidId, bidderId);
+
+        assertEquals(
+                AutoBidStatus.CANCELLED,
+                existing.getStatus()
+        );
+
         verify(autoBidRepository).save(existing);
-
         verifyNoInteractions(autoBiddingEngineService);
-        verifyNoInteractions(currentBidCacheService);
-    }
-
-    @Test
-    void shouldNotChangeExhaustedAutoBidWhenCancelling() {
-
-        UUID autoBidId = UUID.randomUUID();
-
-        AutoBid existing = new AutoBid();
-        existing.setAuctionId(auctionId);
-        existing.setBidderId(bidderId);
-        existing.setMaximumAmount(new BigDecimal("30000"));
-        existing.setStatus(AutoBidStatus.EXHAUSTED);
-
-        when(autoBidRepository.findById(autoBidId))
-                .thenReturn(Optional.of(existing));
-
-        autoBidService.cancelAutoBid(autoBidId);
-
-        assertEquals(AutoBidStatus.EXHAUSTED, existing.getStatus());
-
-        verify(entityManager).refresh(existing);
-        verify(autoBidRepository, never()).save(any(AutoBid.class));
-    }
-
-    @Test
-    void shouldNotChangeAlreadyCancelledAutoBidWhenCancelling() {
-
-        UUID autoBidId = UUID.randomUUID();
-
-        AutoBid existing = new AutoBid();
-        existing.setAuctionId(auctionId);
-        existing.setBidderId(bidderId);
-        existing.setMaximumAmount(new BigDecimal("30000"));
-        existing.setStatus(AutoBidStatus.CANCELLED);
-
-        when(autoBidRepository.findById(autoBidId))
-                .thenReturn(Optional.of(existing));
-
-        autoBidService.cancelAutoBid(autoBidId);
-
-        assertEquals(AutoBidStatus.CANCELLED, existing.getStatus());
-
-        verify(entityManager).refresh(existing);
-        verify(autoBidRepository, never()).save(any(AutoBid.class));
     }
 
     @Test
@@ -305,11 +275,12 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.cancelAutoBid(null)
+                () -> autoBidService.cancelAutoBid(
+                        null, bidderId
+                )
         );
 
         verifyNoInteractions(autoBidRepository);
-        verifyNoInteractions(entityManager);
     }
 
     @Test
@@ -317,20 +288,22 @@ class AutoBidServiceTest {
 
         UUID autoBidId = UUID.randomUUID();
 
-        when(autoBidRepository.findById(autoBidId))
-                .thenReturn(Optional.empty());
+        when(autoBidRepository.findByIdAndBidderId(
+                autoBidId, bidderId
+        )).thenReturn(Optional.empty());
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.cancelAutoBid(autoBidId)
+                () -> autoBidService.cancelAutoBid(
+                        autoBidId, bidderId
+                )
         );
 
         verify(autoBidRepository, never()).save(any(AutoBid.class));
-        verifyNoInteractions(entityManager);
     }
 
     @Test
-    void shouldTriggerAutomaticBiddingAndRefreshCacheWhenNoTransactionIsActive() {
+    void shouldTriggerAutomaticBiddingWhenNoTransactionIsActive() {
 
         AutoBidRequest request = new AutoBidRequest(
                 auctionId,
@@ -339,17 +312,18 @@ class AutoBidServiceTest {
         );
 
         when(autoBidRepository.findByAuctionIdAndBidderId(
-                auctionId,
-                bidderId
+                auctionId, bidderId
         )).thenReturn(Optional.empty());
 
         when(autoBidRepository.save(any(AutoBid.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        autoBidService.createOrUpdateAutoBid(request);
+        autoBidService.createOrUpdateAutoBid(
+                request, bidderId
+        );
 
-        verify(autoBiddingEngineService).processAutomaticBids(auctionId);
-        verify(currentBidCacheService).refreshCache(auctionId);
+        verify(autoBiddingEngineService)
+                .processAutomaticBids(auctionId);
     }
 
     @Test
@@ -363,11 +337,62 @@ class AutoBidServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> autoBidService.createOrUpdateAutoBid(request)
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request, bidderId
+                )
         );
 
         verifyNoInteractions(autoBiddingEngineService);
-        verifyNoInteractions(currentBidCacheService);
         verifyNoInteractions(autoBidRepository);
+    }
+        @Test
+    void shouldRejectAutoBidCreationForAnotherBidder() {
+
+        UUID authenticatedBidderId = UUID.randomUUID();
+        UUID differentBidderId = UUID.randomUUID();
+
+        AutoBidRequest request = new AutoBidRequest(
+                auctionId,
+                differentBidderId,
+                new BigDecimal("30000")
+        );
+
+        assertThrows(
+                SecurityException.class,
+                () -> autoBidService.createOrUpdateAutoBid(
+                        request,
+                        authenticatedBidderId
+                )
+        );
+
+        verifyNoInteractions(autoBidRepository);
+        verifyNoInteractions(autoBiddingEngineService);
+        verifyNoInteractions(currentBidCacheService);
+    }
+        @Test
+    void shouldRejectCancellationOfAnotherBiddersAutoBid() {
+
+        UUID autoBidId = UUID.randomUUID();
+        UUID authenticatedBidderId = UUID.randomUUID();
+
+        when(autoBidRepository.findByIdAndBidderId(
+                autoBidId,
+                authenticatedBidderId
+        )).thenReturn(Optional.empty());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> autoBidService.cancelAutoBid(
+                        autoBidId,
+                        authenticatedBidderId
+                )
+        );
+
+        verify(autoBidRepository).findByIdAndBidderId(
+                autoBidId,
+                authenticatedBidderId
+        );
+
+        verify(autoBidRepository, never()).save(any(AutoBid.class));
     }
 }

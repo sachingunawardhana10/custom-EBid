@@ -7,6 +7,7 @@ import com.customs.bidding_service.dto.BidResponse;
 import com.customs.bidding_service.entity.Bid;
 import com.customs.bidding_service.entity.BidStatus;
 import com.customs.bidding_service.repository.BidRepository;
+import com.customs.bidding_service.security.JwtTokenService;
 import com.customs.bidding_service.service.AutoBiddingEngineService;
 import com.customs.bidding_service.service.CurrentBidCacheService;
 
@@ -14,6 +15,8 @@ import jakarta.persistence.EntityManager;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -50,14 +53,27 @@ public class BidController {
         this.auctionServiceClient = auctionServiceClient;
     }
 
-    // POST: Place a new bid with validation and idempotency protection
+    // POST: Place a new bid using the authenticated bidder identity.
     @PostMapping
+    @PreAuthorize("hasAuthority('ROLE_BIDDER')")
     @Transactional
     public ResponseEntity<?> placeBid(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @RequestBody BidRequest request) {
+            @RequestBody BidRequest request,
+            @AuthenticationPrincipal
+            JwtTokenService.AuthenticatedUser authenticatedUser) {
 
-        // 1. Validate the incoming request
+        // 1. Validate authenticated identity.
+        if (authenticatedUser == null
+                || authenticatedUser.userId() == null) {
+
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body("Authenticated bidder identity is required.");
+        }
+
+        UUID authenticatedBidderId = authenticatedUser.userId();
+
+        // 2. Validate incoming request.
         if (request == null
                 || request.auctionId() == null
                 || request.bidderId() == null
@@ -71,16 +87,23 @@ public class BidController {
                     .body("Valid auction ID, bidder ID, positive amount and Idempotency-Key are required.");
         }
 
+        // 3. Prevent submitting a bid for another user.
+        if (!authenticatedBidderId.equals(request.bidderId())) {
+
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("You cannot place a bid for another user.");
+        }
+
         UUID auctionId = request.auctionId();
 
-        // 2. Lock this auction until the transaction finishes
+        // 4. Lock this auction until the transaction finishes.
         entityManager.createNativeQuery(
                 "SELECT pg_advisory_xact_lock(hashtext(?1))"
         )
         .setParameter(1, auctionId.toString())
         .getResultList();
 
-        // 3. Check whether this request was already processed
+        // 5. Check whether this request was already processed.
         Optional<Bid> existingBid =
                 bidRepository.findByAuctionIdAndIdempotencyKey(
                         auctionId,
@@ -91,14 +114,13 @@ public class BidController {
 
             Bid previousBid = existingBid.get();
 
-            if (!previousBid.getBidderId().equals(request.bidderId())
+            if (!previousBid.getBidderId().equals(authenticatedBidderId)
                     || previousBid.getAmount().compareTo(request.amount()) != 0) {
 
                 return ResponseEntity.badRequest()
                         .body("This Idempotency-Key has already been used for a different bid.");
             }
 
-            // Refresh Redis even when this is a duplicate request
             scheduleCacheRefresh(auctionId);
 
             return ResponseEntity.ok(
@@ -106,7 +128,7 @@ public class BidController {
             );
         }
 
-        // 4. Retrieve auction details from Auction Service
+        // 6. Retrieve auction details from Auction Service.
         AuctionServiceClient.AuctionDetails auction;
 
         try {
@@ -124,19 +146,19 @@ public class BidController {
                     .body("Unable to retrieve auction details. Please try again later.");
         }
 
-        // 5. Check whether auction exists
+        // 7. Check whether auction exists.
         if (auction == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body("Auction not found.");
         }
 
-        // 6. Check auction status
+        // 8. Check auction status.
         if (!"ACTIVE".equalsIgnoreCase(auction.status())) {
             return ResponseEntity.badRequest()
                     .body("Bidding is not allowed because the auction is not ACTIVE.");
         }
 
-        // 7. Check auction start and end times
+        // 9. Check auction start and end times.
         Instant currentTime = Instant.now();
 
         if (auction.startTime() == null || auction.endTime() == null) {
@@ -154,7 +176,7 @@ public class BidController {
                     .body("The auction bidding period has ended.");
         }
 
-        // 8. Validate auction pricing configuration
+        // 10. Validate auction pricing configuration.
         if (auction.startingPrice() == null
                 || auction.startingPrice().compareTo(BigDecimal.ZERO) < 0
                 || auction.minimumIncrement() == null
@@ -164,14 +186,14 @@ public class BidController {
                     .body("Invalid auction pricing configuration.");
         }
 
-        // 9. Find the highest valid bid for this auction
+        // 11. Find the highest valid bid for this auction.
         Optional<Bid> highestBid =
                 bidRepository.findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
                         auctionId,
                         BidStatus.VALID
                 );
 
-        // 10. Calculate the minimum allowed bid amount
+        // 12. Calculate minimum allowed bid amount.
         BigDecimal minimumAllowedAmount;
 
         if (highestBid.isPresent()) {
@@ -185,7 +207,7 @@ public class BidController {
             minimumAllowedAmount = auction.startingPrice();
         }
 
-        // 11. Reject bids below the minimum allowed amount
+        // 13. Reject bids below the minimum allowed amount.
         if (request.amount().compareTo(minimumAllowedAmount) < 0) {
 
             return ResponseEntity.badRequest().body(
@@ -194,26 +216,26 @@ public class BidController {
             );
         }
 
-        // 12. Create and save the normal bid
+        // 14. Create and save the bid using authenticated user ID.
         Bid bid = new Bid();
         bid.setAuctionId(auctionId);
-        bid.setBidderId(request.bidderId());
+        bid.setBidderId(authenticatedBidderId);
         bid.setAmount(request.amount());
         bid.setIdempotencyKey(idempotencyKey);
 
         Bid savedBid = bidRepository.save(bid);
 
-        // 13. Trigger the automatic bidding engine
+        // 15. Trigger automatic bidding engine.
         autoBiddingEngineService.processAutomaticBids(auctionId);
 
-        // 14. Refresh Redis only after PostgreSQL transaction commits
+        // 16. Refresh Redis after PostgreSQL transaction commits.
         scheduleCacheRefresh(auctionId);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(BidResponse.fromEntity(savedBid));
     }
 
-    // Schedule Redis cache refresh after PostgreSQL transaction commits
+    // Schedule Redis cache refresh after transaction commits.
     private void scheduleCacheRefresh(UUID auctionId) {
 
         TransactionSynchronizationManager.registerSynchronization(
@@ -227,7 +249,7 @@ public class BidController {
         );
     }
 
-    // GET: Retrieve all bids
+    // GET: Retrieve all bids.
     @GetMapping
     public ResponseEntity<List<BidResponse>> getAllBids() {
 
@@ -239,7 +261,7 @@ public class BidController {
         return ResponseEntity.ok(responses);
     }
 
-    // GET: Retrieve bids by auction ID
+    // GET: Retrieve bids by auction ID.
     @GetMapping("/auction/{auctionId}")
     public ResponseEntity<List<BidResponse>> getBidsByAuction(
             @PathVariable UUID auctionId) {

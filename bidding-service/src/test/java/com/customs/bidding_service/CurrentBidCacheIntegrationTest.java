@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 @SpringBootTest
 @ActiveProfiles("mock-auction")
@@ -38,17 +39,14 @@ class CurrentBidCacheIntegrationTest {
     @Test
     void shouldRefreshRedisUsingHighestValidPostgresBid() {
 
-        // Create a unique auction ID for this test.
         UUID testAuctionId = UUID.randomUUID();
 
         String cacheKey =
                 "auction:highest-bid:" + testAuctionId;
 
-        // Read existing Redis value for restoration.
         String previousValue = redisService.get(cacheKey);
 
         try {
-            // Create the bid required by this test.
             Bid testBid = new Bid();
 
             testBid.setAuctionId(testAuctionId);
@@ -57,10 +55,8 @@ class CurrentBidCacheIntegrationTest {
             testBid.setStatus(BidStatus.VALID);
             testBid.setIdempotencyKey(UUID.randomUUID().toString());
 
-            // Save the test bid to PostgreSQL.
             bidRepository.saveAndFlush(testBid);
 
-            // Read highest VALID bid from PostgreSQL.
             Optional<Bid> highestBid =
                     bidRepository
                             .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
@@ -76,10 +72,8 @@ class CurrentBidCacheIntegrationTest {
             String expectedAmount =
                     highestBid.get().getAmount().toPlainString();
 
-            // Refresh Redis from PostgreSQL.
             currentBidCacheService.refreshCache(testAuctionId);
 
-            // Read updated Redis value.
             String actualAmount = redisService.get(cacheKey);
 
             assertEquals(
@@ -89,12 +83,11 @@ class CurrentBidCacheIntegrationTest {
             );
 
         } finally {
-            // Remove only the bids created for this test auction.
+
             bidRepository.deleteAll(
                     bidRepository.findByAuctionId(testAuctionId)
             );
 
-            // Restore the original Redis state.
             if (previousValue == null) {
                 redisService.delete(cacheKey);
             } else {
@@ -134,11 +127,9 @@ class CurrentBidCacheIntegrationTest {
         setCreatedAt(laterBid, laterTime);
 
         try {
-            // Save both bids in PostgreSQL.
             bidRepository.saveAndFlush(earlierBid);
             bidRepository.saveAndFlush(laterBid);
 
-            // Find the highest valid bid.
             Optional<Bid> selectedBid =
                     bidRepository
                             .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
@@ -151,7 +142,6 @@ class CurrentBidCacheIntegrationTest {
                     "A valid bid should be returned."
             );
 
-            // The earliest accepted bid should be selected.
             assertEquals(
                     earlierBid.getId(),
                     selectedBid.get().getId(),
@@ -159,10 +149,64 @@ class CurrentBidCacheIntegrationTest {
             );
 
         } finally {
-            // Remove only the test bids.
+
             bidRepository.deleteAll(
                     bidRepository.findByAuctionId(testAuctionId)
             );
+        }
+    }
+
+    @Test
+    void shouldRecoverRedisCacheFromPostgres() {
+
+        UUID testAuctionId = UUID.randomUUID();
+
+        String cacheKey =
+                "auction:highest-bid:" + testAuctionId;
+
+        String previousValue = redisService.get(cacheKey);
+
+        try {
+            // Save a valid bid in PostgreSQL.
+            Bid testBid = new Bid();
+
+            testBid.setAuctionId(testAuctionId);
+            testBid.setBidderId(UUID.randomUUID());
+            testBid.setAmount(new BigDecimal("45000.00"));
+            testBid.setStatus(BidStatus.VALID);
+            testBid.setIdempotencyKey(UUID.randomUUID().toString());
+
+            bidRepository.saveAndFlush(testBid);
+
+            // Simulate a lost Redis cache entry.
+            redisService.delete(cacheKey);
+
+            assertNull(
+                    redisService.get(cacheKey),
+                    "Redis cache should initially be empty."
+            );
+
+            // Rebuild caches using PostgreSQL data.
+            currentBidCacheService.recoverAllCaches();
+
+            // Verify that the cache has been restored.
+            assertEquals(
+                    "45000.00",
+                    redisService.get(cacheKey),
+                    "Redis should recover the highest bid from PostgreSQL."
+            );
+
+        } finally {
+
+            bidRepository.deleteAll(
+                    bidRepository.findByAuctionId(testAuctionId)
+            );
+
+            if (previousValue == null) {
+                redisService.delete(cacheKey);
+            } else {
+                redisService.save(cacheKey, previousValue);
+            }
         }
     }
 

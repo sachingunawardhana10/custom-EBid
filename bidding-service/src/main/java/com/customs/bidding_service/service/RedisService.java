@@ -1,6 +1,7 @@
 
 package com.customs.bidding_service.service;
 
+import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -42,5 +43,29 @@ public class RedisService {
     // Check whether a key exists
     public boolean exists(String key) {
         return Boolean.TRUE.equals(redisTemplate.hasKey(key));
+    }
+
+    // Check whether Redis is reachable
+    public boolean isAvailable() {
+
+        RedisConnection connection = null;
+
+        try {
+            connection = redisTemplate
+                    .getConnectionFactory()
+                    .getConnection();
+
+            String response = connection.ping();
+
+            return "PONG".equalsIgnoreCase(response);
+
+        } catch (RuntimeException exception) {
+            return false;
+
+        } finally {
+            if (connection != null) {
+                connection.close();
+            }
+        }
     }
 }

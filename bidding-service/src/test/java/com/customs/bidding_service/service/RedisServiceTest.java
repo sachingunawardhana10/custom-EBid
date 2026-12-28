@@ -36,4 +36,13 @@ class RedisServiceTest {
         // Verify deletion
         assertFalse(redisService.exists(key));
     }
+
+    @Test
+    void shouldReturnTrueWhenRedisIsAvailable() {
+
+        assertTrue(
+                redisService.isAvailable(),
+                "Redis should be available during this integration test."
+        );
+    }
 }

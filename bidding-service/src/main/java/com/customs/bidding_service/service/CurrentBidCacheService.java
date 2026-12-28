@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,7 +33,7 @@ public class CurrentBidCacheService {
         this.redisService = redisService;
     }
 
-    // Refresh the highest bid cache using PostgreSQL data
+    // Refresh the highest bid cache using PostgreSQL data.
     public void refreshCache(UUID auctionId) {
 
         if (auctionId == null) {
@@ -41,7 +42,6 @@ public class CurrentBidCacheService {
             );
         }
 
-        // PostgreSQL remains the source of truth
         Optional<Bid> highestBid =
                 bidRepository
                         .findTopByAuctionIdAndStatusOrderByAmountDescCreatedAtAsc(
@@ -67,12 +67,48 @@ public class CurrentBidCacheService {
 
         } catch (RuntimeException exception) {
 
-            // Redis failure must not interrupt the bidding process
             logger.warn(
                     "Unable to refresh Redis cache for auction {}: {}",
                     auctionId,
                     exception.getMessage()
             );
         }
+    }
+
+    // Rebuild all highest-bid cache entries from PostgreSQL.
+    public void recoverAllCaches() {
+
+        List<UUID> auctionIds;
+
+        try {
+
+            auctionIds =
+                    bidRepository.findDistinctAuctionIdsByStatus(
+                            BidStatus.VALID
+                    );
+
+        } catch (RuntimeException exception) {
+
+            logger.error(
+                    "Unable to retrieve auction IDs for Redis recovery.",
+                    exception
+            );
+
+            return;
+        }
+
+        logger.info(
+                "Starting Redis cache recovery for {} auctions.",
+                auctionIds.size()
+        );
+
+        for (UUID auctionId : auctionIds) {
+
+            refreshCache(auctionId);
+        }
+
+        logger.info(
+                "Redis cache recovery completed."
+        );
     }
 }
