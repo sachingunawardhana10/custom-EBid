@@ -1,3 +1,4 @@
+
 package lk.customsebid.userauth.security;
 
 import lk.customsebid.userauth.entity.User;
@@ -9,9 +10,11 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 
 public class CustomUserDetails implements UserDetails {
 
+    private final UUID userId;
     private final String email;
     private final String password;
     private final String authority;
@@ -20,12 +23,17 @@ public class CustomUserDetails implements UserDetails {
     private final long credentialVersion;
 
     public CustomUserDetails(User user) {
+        this.userId = user.getId();
         this.email = user.getEmail();
         this.password = user.getPasswordHash();
         this.authority = "ROLE_" + user.getRole().name();
         this.enabled = user.getStatus() != UserStatus.INACTIVE;
         this.accountNonLocked = user.getStatus() != UserStatus.SUSPENDED;
         this.credentialVersion = user.getCredentialVersion();
+    }
+
+    public UUID getUserId() {
+        return userId;
     }
 
     @Override

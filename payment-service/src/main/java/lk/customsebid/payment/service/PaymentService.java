@@ -8,6 +8,8 @@ import lk.customsebid.payment.entity.PaymentMethod;
 import lk.customsebid.payment.entity.PaymentStatus;
 import lk.customsebid.payment.exception.InvalidPaymentStateException;
 import lk.customsebid.payment.exception.PaymentNotFoundException;
+import lk.customsebid.payment.kafka.KafkaTopics;
+import lk.customsebid.payment.kafka.PaymentEventPublisher;
 import lk.customsebid.payment.repository.PaymentRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,9 +20,11 @@ import java.util.UUID;
 public class PaymentService {
 
     private final PaymentRepository paymentRepository;
+    private final PaymentEventPublisher paymentEventPublisher;
 
-    public PaymentService(PaymentRepository paymentRepository) {
+    public PaymentService(PaymentRepository paymentRepository, PaymentEventPublisher paymentEventPublisher) {
         this.paymentRepository = paymentRepository;
+        this.paymentEventPublisher = paymentEventPublisher;
     }
 
     @Transactional
@@ -39,6 +43,7 @@ public class PaymentService {
         }
 
         Payment saved = paymentRepository.save(payment);
+        paymentEventPublisher.publish(KafkaTopics.PAYMENT_INITIATED, saved);
         return PaymentResponse.from(saved);
     }
 
@@ -77,6 +82,16 @@ public class PaymentService {
         }
 
         Payment saved = paymentRepository.save(payment);
+
+        // tell other services the payment worked
+        if (saved.getStatus() == PaymentStatus.SUCCESS) {
+            paymentEventPublisher.publish(KafkaTopics.PAYMENT_COMPLETED, saved);
+        }
+
+        // tell other services the payment failed
+        if (saved.getStatus() == PaymentStatus.FAILED) {
+            paymentEventPublisher.publish(KafkaTopics.PAYMENT_FAILED, saved);
+        }
         return PaymentResponse.from(saved);
     }
 
