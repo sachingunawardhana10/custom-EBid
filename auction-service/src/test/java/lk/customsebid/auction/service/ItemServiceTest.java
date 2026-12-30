@@ -17,7 +17,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,6 +99,66 @@ class ItemServiceTest {
         List<ItemResponse> response = itemService.getAllItems();
 
         assertTrue(response.isEmpty());
+    }
+
+    @Test
+    void getAllItems_shouldReturnItemsMatchingStatus() {
+
+        when(itemRepository.findByStatus(ItemStatus.AVAILABLE))
+                .thenReturn(List.of(testItem));
+
+        List<ItemResponse> response =
+                itemService.getAllItems(ItemStatus.AVAILABLE);
+
+        assertEquals(1, response.size());
+        assertEquals(ItemStatus.AVAILABLE, response.get(0).getStatus());
+
+        verify(itemRepository).findByStatus(ItemStatus.AVAILABLE);
+        verify(itemRepository, never()).findAll();
+    }
+
+    @Test
+    void getAllItems_shouldReturnSoldItemsOnly() {
+
+        testItem.setStatus(ItemStatus.SOLD);
+
+        when(itemRepository.findByStatus(ItemStatus.SOLD))
+                .thenReturn(List.of(testItem));
+
+        List<ItemResponse> response =
+                itemService.getAllItems(ItemStatus.SOLD);
+
+        assertEquals(1, response.size());
+        assertEquals(ItemStatus.SOLD, response.get(0).getStatus());
+
+        verify(itemRepository).findByStatus(ItemStatus.SOLD);
+    }
+
+    @Test
+    void getAllItems_shouldReturnAllStatusesWhenFilterIsNull() {
+
+        when(itemRepository.findAll()).thenReturn(List.of(testItem));
+
+        List<ItemResponse> response = itemService.getAllItems(null);
+
+        assertEquals(1, response.size());
+
+        verify(itemRepository).findAll();
+        verify(itemRepository, never()).findByStatus(any());
+    }
+
+    @Test
+    void getAllItems_shouldReturnEmptyListWhenNoItemsMatchStatus() {
+
+        when(itemRepository.findByStatus(ItemStatus.INACTIVE))
+                .thenReturn(List.of());
+
+        List<ItemResponse> response =
+                itemService.getAllItems(ItemStatus.INACTIVE);
+
+        assertTrue(response.isEmpty());
+
+        verify(itemRepository).findByStatus(ItemStatus.INACTIVE);
     }
 
     @Test
