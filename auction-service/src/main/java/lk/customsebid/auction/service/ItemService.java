@@ -55,11 +55,23 @@ public class ItemService {
         return convertToResponse(savedItem);
     }
 
-    // Retrieve all items
+    // Retrieve all items (backward-compatible method)
     public List<ItemResponse> getAllItems() {
+    return getAllItems(null);
+    }
 
-        return itemRepository.findAll()
-                .stream()
+    // Retrieve all items or filter items by status
+    public List<ItemResponse> getAllItems(ItemStatus status) {
+
+        List<Item> items;
+
+        if (status == null) {
+            items = itemRepository.findAll();
+        } else {
+            items = itemRepository.findByStatus(status);
+        }
+
+        return items.stream()
                 .map(this::convertToResponse)
                 .toList();
     }

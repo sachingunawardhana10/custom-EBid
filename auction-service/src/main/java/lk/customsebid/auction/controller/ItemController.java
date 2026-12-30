@@ -2,6 +2,7 @@ package lk.customsebid.auction.controller;
 
 import lk.customsebid.auction.dto.ItemRequest;
 import lk.customsebid.auction.dto.ItemResponse;
+import lk.customsebid.auction.enums.ItemStatus;
 import lk.customsebid.auction.service.ItemService;
 
 import jakarta.validation.Valid;
@@ -35,11 +36,12 @@ public class ItemController {
                 .body(createdItem);
     }
 
-    // Retrieve all items
+    // Retrieve all items or filter by status
     @GetMapping
-    public ResponseEntity<List<ItemResponse>> getAllItems() {
+    public ResponseEntity<List<ItemResponse>> getAllItems(
+            @RequestParam(required = false) ItemStatus status) {
 
-        List<ItemResponse> items = itemService.getAllItems();
+        List<ItemResponse> items = itemService.getAllItems(status);
 
         return ResponseEntity.ok(items);
     }
